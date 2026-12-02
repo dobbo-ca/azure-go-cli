@@ -60,6 +60,7 @@ func (p *pimAPI) RoundTrip(req *http.Request) (*http.Response, error) {
 // must only call ARM and ask for one ARM token.
 func TestCollectRows_OnlyCallsARM(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AZURE_CONFIG_DIR", "")
 	api := &pimAPI{}
 	orig := http.DefaultClient.Transport
 	http.DefaultClient.Transport = api

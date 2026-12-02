@@ -31,6 +31,7 @@ func refMustParseQuery(t *testing.T, raw string) url.Values {
 func refTestClient(t *testing.T, srv *httptest.Server) (*ado.Client, ado.Context) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AZURE_CONFIG_DIR", "")
 	t.Setenv("AZURE_DEVOPS_EXT_CONFIG_DIR", t.TempDir())
 	t.Setenv("AZURE_DEVOPS_EXT_PAT", "test-pat")
 
@@ -287,6 +288,7 @@ func refCaptureStdout(t *testing.T, fn func()) string {
 // of the org-resolution error asserted here.
 func TestRefDeleteNoConfirmation(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AZURE_CONFIG_DIR", "")
 	t.Setenv("AZURE_DEVOPS_EXT_CONFIG_DIR", t.TempDir())
 	cmd := refTestCmd(t, newRefDeleteCmd, "--name", "heads/my_branch")
 	if f := cmd.Flags().Lookup("yes"); f != nil {

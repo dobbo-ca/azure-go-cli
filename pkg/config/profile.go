@@ -6,13 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 )
 
 const (
 	ConfigDir      = ".azure"
-	ConfigFile     = "azureProfile.json"
 	TokenCacheFile = "accessTokens.json"
 	AuthRecordFile = "authRecord.json"
 )
@@ -45,20 +47,150 @@ type User struct {
 	Type string `json:"type"`
 }
 
-func GetConfigPath() (string, error) {
+// Dir returns the config directory: $AZURE_CONFIG_DIR if set, else ~/.azure,
+// as Python's azure.cli.core._environment.get_config_dir does.
+func Dir() (string, error) {
+	if d := os.Getenv("AZURE_CONFIG_DIR"); d != "" {
+		return d, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("failed to get home directory: %w", err)
 	}
+	return filepath.Join(home, ConfigDir), nil
+}
 
-	filename := ConfigFile
-	if session := os.Getenv("AZ_SESSION"); session != "" {
-		// Session-specific profile: azureProfile-<session>.json
-		filename = fmt.Sprintf("azureProfile-%s.json", session)
+// goFile returns <Dir>/<base>-go[-<session>]<ext>. The -go names keep this
+// CLI's state apart from the Python CLI's azureProfile.json and
+// msal_token_cache.*, which live in the same directory.
+func goFile(base, ext string) (string, error) {
+	return sessionFile(base+"-go", ext)
+}
+
+// sessionFile returns <Dir>/<base>[-<session>]<ext>, where session is
+// AZ_SESSION. AZ_SESSION is only a file-name suffix, so path separators in it
+// are rejected.
+func sessionFile(base, ext string) (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
 	}
+	name := base + ext
+	if session := os.Getenv("AZ_SESSION"); session != "" {
+		if strings.ContainsAny(session, `/\`) {
+			return "", fmt.Errorf("invalid AZ_SESSION %q: it must not contain path separators", session)
+		}
+		name = base + "-" + session + ext
+	}
+	return filepath.Join(dir, name), nil
+}
 
-	configPath := filepath.Join(home, ConfigDir, filename)
-	return configPath, nil
+// GetConfigPath returns this CLI's profile path, azureProfile-go.json (or
+// azureProfile-go-<AZ_SESSION>.json) in Dir.
+func GetConfigPath() (string, error) {
+	path, err := goFile("azureProfile", ".json")
+	if err != nil {
+		return "", err
+	}
+	migrateLegacy(path)
+	return path, nil
+}
+
+// MSALCachePath returns this CLI's MSAL token cache path,
+// msal_token_cache-go.json (or msal_token_cache-go-<AZ_SESSION>.json) in Dir.
+func MSALCachePath() (string, error) {
+	if _, err := GetConfigPath(); err != nil { // runs the one-time migration
+		return "", err
+	}
+	return goFile("msal_token_cache", ".json")
+}
+
+// migrateLegacy copies a profile and token cache written by older versions
+// of this CLI, which shared the Python CLI's file names, to the -go names.
+// It runs only while the -go profile is missing, and only when the legacy
+// profile is ours: it has authenticationRecord or authMode, and no
+// installationId. Python writes installationId and keeps unknown keys, so a
+// file Python took over can still hold our stale keys. The legacy files are never modified or deleted, as they may
+// belong to the Python CLI by now, so an azureProfile-go.migrated marker stops
+// a later logout from being undone by a second copy. Best effort; a failure
+// means a fresh az login.
+func migrateLegacy(profilePath string) {
+	if _, err := os.Stat(profilePath); !os.IsNotExist(err) {
+		return
+	}
+	marker := strings.TrimSuffix(profilePath, ".json") + ".migrated"
+	if _, err := os.Stat(marker); err == nil {
+		return
+	}
+	legacyProfile, err := sessionFile("azureProfile", ".json")
+	if err != nil {
+		return
+	}
+	data, err := os.ReadFile(legacyProfile)
+	if err != nil {
+		return
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &keys) != nil {
+		return
+	}
+	_, hasRecord := keys["authenticationRecord"]
+	_, hasMode := keys["authMode"]
+	_, hasPythonID := keys["installationId"]
+	if (!hasRecord && !hasMode) || hasPythonID {
+		return
+	}
+	// Only the default sign-in mode used the token cache; in azure-cli mode
+	// the legacy cache file is the Python CLI's own.
+	if !hasMode {
+		legacyCache, err1 := sessionFile("msal_token_cache", ".json")
+		goCache, err2 := goFile("msal_token_cache", ".json")
+		if err1 == nil && err2 == nil {
+			if _, err := os.Stat(goCache); os.IsNotExist(err) {
+				if cacheData, err := os.ReadFile(legacyCache); err == nil {
+					_ = WriteFileAtomic(goCache, cacheData)
+				}
+			}
+		}
+	}
+	if WriteFileAtomic(profilePath, data) == nil {
+		_ = WriteFileAtomic(marker, nil)
+	}
+}
+
+// WriteFileAtomic writes data to path with mode 0600 through a temp file in
+// the same directory and a rename, so readers never see a partial file.
+func WriteFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// On Windows the rename fails while another process has the file open
+	// for a read, so retry briefly.
+	// ponytail: fixed retry, add a lock file if contention shows up.
+	for i := 0; ; i++ {
+		err = os.Rename(tmp.Name(), path)
+		if err == nil || runtime.GOOS != "windows" || i == 10 {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func Save(profile *Profile) error {
@@ -67,17 +199,12 @@ func Save(profile *Profile) error {
 		return err
 	}
 
-	configDirPath := filepath.Dir(configPath)
-	if err := os.MkdirAll(configDirPath, 0700); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-
 	data, err := json.MarshalIndent(profile, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal profile: %w", err)
 	}
 
-	if err := os.WriteFile(configPath, data, 0600); err != nil {
+	if err := WriteFileAtomic(configPath, data); err != nil {
 		return fmt.Errorf("failed to write profile: %w", err)
 	}
 
@@ -190,56 +317,22 @@ func GetTenantID(subscriptionID string) (string, error) {
 	return "", fmt.Errorf("subscription %s not found in profile", subscriptionID)
 }
 
-// Delete removes the saved profile and clears our MSAL cache files.
+// Delete removes this CLI's profile and MSAL token cache. It never touches
+// the Python CLI's azureProfile.json, msal_token_cache.*, msal_http_cache.bin
+// or service_principal_entries.*.
 func Delete() error {
-	return deleteProfile(false)
-}
-
-// DeleteKeepAzureCLICache removes the saved profile without touching
-// msal_token_cache.json. Used before an azure-cli-mode login, which borrows
-// tokens from that same file if the Python Azure CLI is already signed in -
-// deleting it would log that CLI out instead of leaving it usable.
-func DeleteKeepAzureCLICache() error {
-	return deleteProfile(true)
-}
-
-func deleteProfile(keepMSALCache bool) error {
 	configPath, err := GetConfigPath()
 	if err != nil {
 		return err
 	}
-
-	// Remove profile
-	if _, err := os.Stat(configPath); err == nil {
-		if err := os.Remove(configPath); err != nil {
-			return fmt.Errorf("failed to remove profile: %w", err)
-		}
+	cachePath, err := MSALCachePath()
+	if err != nil {
+		return err
 	}
-
-	// Also clear MSAL cache files to ensure complete logout
-	// This prevents old tokens from persisting across different accounts
-	home, err := os.UserHomeDir()
-	if err == nil {
-		azureDir := filepath.Join(home, ConfigDir)
-
-		if !keepMSALCache {
-			// Remove MSAL token cache (session-aware)
-			msalCacheFilename := "msal_token_cache.json"
-			if session := os.Getenv("AZ_SESSION"); session != "" {
-				msalCacheFilename = fmt.Sprintf("msal_token_cache-%s.json", session)
-			}
-			msalTokenCache := filepath.Join(azureDir, msalCacheFilename)
-			if _, err := os.Stat(msalTokenCache); err == nil {
-				_ = os.Remove(msalTokenCache) // Ignore errors, best effort
-			}
-		}
-
-		// Remove MSAL HTTP cache (created by Azure SDK)
-		msalHttpCache := filepath.Join(azureDir, "msal_http_cache.bin")
-		if _, err := os.Stat(msalHttpCache); err == nil {
-			_ = os.Remove(msalHttpCache) // Ignore errors, best effort
-		}
+	if err := os.Remove(configPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove profile: %w", err)
 	}
-
+	// Clear the token cache too, so old tokens do not persist across accounts.
+	_ = os.Remove(cachePath) // best effort
 	return nil
 }

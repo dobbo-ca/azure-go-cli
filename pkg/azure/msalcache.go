@@ -2,35 +2,21 @@ package azure
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/cache"
+	"github.com/cdobbyn/azure-go-cli/pkg/config"
 )
 
-// GetSharedMSALCache returns a shared file-based MSAL cache
-// This ensures all credentials (base and tenant-specific) use the same token cache
-// When AZ_SESSION is set, uses a session-specific cache file to avoid clobbering other sessions
+// GetSharedMSALCache returns this CLI's file-based MSAL cache, so all
+// credentials (base and tenant-specific) share one token cache. The file is
+// config.MSALCachePath: msal_token_cache-go.json, or a per-AZ_SESSION file.
 func GetSharedMSALCache() (cache.ExportReplace, error) {
-	home, err := os.UserHomeDir()
+	path, err := config.MSALCachePath()
 	if err != nil {
 		return nil, err
 	}
-
-	cacheDir := filepath.Join(home, ".azure")
-	if err := os.MkdirAll(cacheDir, 0700); err != nil {
-		return nil, err
-	}
-
-	cacheFilename := "msal_token_cache.json"
-	if session := os.Getenv("AZ_SESSION"); session != "" {
-		cacheFilename = fmt.Sprintf("msal_token_cache-%s.json", session)
-	}
-
-	cacheFile := filepath.Join(cacheDir, cacheFilename)
-
-	return &fileMSALCache{path: cacheFile}, nil
+	return &fileMSALCache{path: path}, nil
 }
 
 // fileMSALCache implements cache.ExportReplace interface for file-based token storage
@@ -56,5 +42,5 @@ func (f *fileMSALCache) Export(ctx context.Context, cache cache.Marshaler, hints
 		return err
 	}
 
-	return os.WriteFile(f.path, data, 0600)
+	return config.WriteFileAtomic(f.path, data)
 }

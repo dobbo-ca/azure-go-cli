@@ -103,6 +103,7 @@ func userTestServer(t *testing.T, responder func(n int, req userRequest) (int, s
 	// fast off a HOME with no azureProfile.json, so auth falls through to
 	// the PAT below with no real network call, on any machine.
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AZURE_CONFIG_DIR", "")
 	t.Setenv("AZURE_DEVOPS_EXT_CONFIG_DIR", t.TempDir())
 	t.Setenv("AZURE_DEVOPS_EXT_PAT", "test-pat")
 
