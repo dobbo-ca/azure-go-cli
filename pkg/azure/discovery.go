@@ -3,7 +3,6 @@ package azure
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -339,10 +338,10 @@ func NeedsInteractiveAuth(err error) bool {
 	if err == nil {
 		return false
 	}
-	var loginErr *LoginRequiredError
-	if errors.As(err, &loginErr) {
-		return true
-	}
+	// A LoginRequiredError alone doesn't decide it: every failed silent
+	// request is one (it carries the az login hint), including those a new
+	// sign-in can't fix. Its wrapped cause does.
+	//
 	// The broker reports the same condition as a status rather than an AADSTS code.
 	if interactionRequired(err) {
 		return true
@@ -390,7 +389,7 @@ func AuthenticateForTenant(ctx context.Context, tenantID string) (azcore.TokenCr
 		return nil, fmt.Errorf("failed to create cache: %w", err)
 	}
 
-	client, err := public.New(
+	client, err := NewPublicClient(
 		"04b07795-8ddb-461a-bbee-02f9e1bf7b46",
 		public.WithAuthority(authority),
 		public.WithCache(cacheAccessor),

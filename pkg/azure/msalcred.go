@@ -3,6 +3,7 @@ package azure
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -37,7 +38,7 @@ func newMSALSilentCredential(tenantID string, authRecord azidentity.Authenticati
 	// This matches Python CLI: new PublicClientApplication per tenant with tenant-specific authority
 	authority := fmt.Sprintf("https://login.microsoftonline.com/%s", tenantID)
 
-	client, err := public.New(
+	client, err := NewPublicClient(
 		"04b07795-8ddb-461a-bbee-02f9e1bf7b46",
 		append([]public.Option{public.WithAuthority(authority)}, opts...)...,
 	)
@@ -72,14 +73,24 @@ func (m *MSALSilentCredential) GetToken(ctx context.Context, opts policy.TokenRe
 		scopes = []string{"https://management.azure.com/.default"}
 	}
 
+	// A claims challenge (CAE) is answered by redeeming the refresh token with
+	// those claims; a tenant override (e.g. aks get-token --tenant-id) targets
+	// that tenant with the same account.
+	silentOpts := []public.AcquireSilentOption{public.WithSilentAccount(m.account)}
+	if opts.Claims != "" {
+		silentOpts = append(silentOpts, public.WithClaims(opts.Claims))
+	}
+	tenantID := m.tenantID
+	if opts.TenantID != "" && !strings.EqualFold(opts.TenantID, m.tenantID) {
+		tenantID = opts.TenantID
+		silentOpts = append(silentOpts, public.WithTenantID(tenantID))
+	}
+
 	// Use AcquireTokenSilent - this ONLY uses cache and refresh tokens (no user interaction)
 	// This is exactly what Python CLI does: acquire_token_silent_with_error
-	result, err := m.client.AcquireTokenSilent(ctx, scopes, public.WithSilentAccount(m.account))
+	result, err := m.client.AcquireTokenSilent(ctx, scopes, silentOpts...)
 	if err != nil {
-		if NeedsInteractiveAuth(err) {
-			return azcore.AccessToken{}, &LoginRequiredError{TenantID: m.tenantID, Err: err}
-		}
-		return azcore.AccessToken{}, fmt.Errorf("failed to acquire token silently: %w", err)
+		return azcore.AccessToken{}, loginRequired(err, tenantID, scopes, opts.Claims)
 	}
 
 	return azcore.AccessToken{
@@ -87,23 +98,3 @@ func (m *MSALSilentCredential) GetToken(ctx context.Context, opts policy.TokenRe
 		ExpiresOn: result.ExpiresOn,
 	}, nil
 }
-
-// LoginRequiredError is a silent token failure that only a new sign-in can
-// fix: a revoked or expired refresh token (AADSTS50173, AADSTS70043,
-// AADSTS700082) or an MFA challenge (AADSTS50076). See NeedsInteractiveAuth. Like
-// the Python Azure CLI, commands fail with the AAD reason and an "az login"
-// hint instead of opening a browser mid-command.
-type LoginRequiredError struct {
-	TenantID string
-	Err      error
-}
-
-func (e *LoginRequiredError) Error() string {
-	reason := e.Err.Error()
-	if desc := aadErrorDescription(e.Err); desc != "" {
-		reason = desc
-	}
-	return fmt.Sprintf("failed to acquire token silently for tenant %s: %s\nInteractive authentication is needed. Please run 'az login' (or 'az login --tenant %s' to sign in to only this tenant).", e.TenantID, reason, e.TenantID)
-}
-
-func (e *LoginRequiredError) Unwrap() error { return e.Err }

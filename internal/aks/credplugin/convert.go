@@ -3,6 +3,7 @@ package credplugin
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -106,6 +107,13 @@ func rewriteKubeloginExec(userMap map[string]interface{}, command string) bool {
 	if cmd, _ := exec["command"].(string); cmd != "kubelogin" {
 		return false
 	}
+	// Service principal, managed identity and workload identity entries
+	// authenticate as something other than the az login user; rewriting them
+	// to `az aks get-token` would silently switch identity.
+	switch loginMode(exec["args"]) {
+	case "spn", "msi", "workloadidentity":
+		return false
+	}
 	serverID, tenantID, clientID := extractIDsFromArgs(exec["args"])
 	if serverID == "" {
 		serverID = AKSServerIDDefault
@@ -132,6 +140,24 @@ func extractIDsFromArgs(argsAny interface{}) (serverID, tenantID, clientID strin
 		}
 	}
 	return
+}
+
+// loginMode returns kubelogin's --login (-l) value from an args list, or "".
+func loginMode(argsAny interface{}) string {
+	args, _ := argsAny.([]interface{})
+	for i, a := range args {
+		flag, _ := a.(string)
+		for _, name := range []string{"--login", "-l"} {
+			if v, ok := strings.CutPrefix(flag, name+"="); ok {
+				return v
+			}
+			if flag == name && i+1 < len(args) {
+				v, _ := args[i+1].(string)
+				return v
+			}
+		}
+	}
+	return ""
 }
 
 // buildExecEntry constructs the standard exec entry pointing at this binary.

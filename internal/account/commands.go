@@ -2,6 +2,8 @@ package account
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/cdobbyn/azure-go-cli/internal/account/managementgroup"
 	"github.com/cdobbyn/azure-go-cli/internal/lock"
@@ -61,16 +63,23 @@ func NewAccountCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			scopes, _ := cmd.Flags().GetStringSlice("scope")
+			scopes, err := scopeArgs(cmd, args)
+			if err != nil {
+				return err
+			}
 			subscription, _ := cmd.Flags().GetString("subscription")
+			if name, _ := cmd.Flags().GetString("name"); name != "" {
+				subscription = name
+			}
 			tenant, _ := cmd.Flags().GetString("tenant")
 			return GetAccessToken(cmd, resource, scopes, subscription, tenant)
 		},
 	}
 	getAccessTokenCmd.Flags().String("resource", "", "Azure resource endpoint in Microsoft Entra v1.0")
 	getAccessTokenCmd.Flags().String("resource-type", "", "Type of well-known resource: aad-graph, arm, batch, data-lake, media, ms-graph, oss-rdbms")
-	getAccessTokenCmd.Flags().StringSlice("scope", nil, "Space-separated scopes in Microsoft Entra v2.0")
-	getAccessTokenCmd.Flags().StringP("subscription", "s", "", "Subscription ID (optional)")
+	getAccessTokenCmd.Flags().StringArray("scope", nil, "Space-separated scopes in Microsoft Entra v2.0. Default to Azure Resource Manager")
+	getAccessTokenCmd.Flags().StringP("subscription", "s", "", "Name or ID of subscription")
+	getAccessTokenCmd.Flags().StringP("name", "n", "", "Name or ID of subscription (alias of --subscription)")
 	getAccessTokenCmd.Flags().StringP("tenant", "t", "", "Tenant ID for which the token is acquired")
 
 	listLocationsCmd := &cobra.Command{
@@ -84,4 +93,15 @@ func NewAccountCommand() *cobra.Command {
 	cmd.AddCommand(listCmd, showCmd, setCmd, clearCmd, getAccessTokenCmd, listLocationsCmd)
 	cmd.AddCommand(lock.NewAccountLockCommand(), managementgroup.NewManagementGroupCommand())
 	return cmd
+}
+
+// scopeArgs returns --scope's values. Python's --scope takes several
+// space-separated values (nargs='*'); cobra flags take one, so the rest
+// arrive as positional args and are appended here.
+func scopeArgs(cmd *cobra.Command, args []string) ([]string, error) {
+	scopes, _ := cmd.Flags().GetStringArray("scope")
+	if len(args) > 0 && len(scopes) == 0 {
+		return nil, fmt.Errorf("unrecognized arguments: %s", strings.Join(args, " "))
+	}
+	return append(scopes, args...), nil
 }

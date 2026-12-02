@@ -118,3 +118,20 @@ func TestConvert_AbsolutePath(t *testing.T) {
 		t.Errorf("absolute-path output should not contain bare `command: az`\noutput:\n%s", got)
 	}
 }
+
+func TestConvert_NonUserKubeloginModes_Unchanged(t *testing.T) {
+	base := string(loadFixture(t, "kubelogin_exec_input.yaml"))
+	for _, login := range []string{"- --login\n      - spn", "- -l\n      - msi", "- --login=workloadidentity"} {
+		in := []byte(strings.Replace(base, "- --login\n      - azurecli", login, 1))
+		if string(in) == base {
+			t.Fatalf("fixture substitution failed for %q", login)
+		}
+		got, changed, err := Convert(in, ConvertOptions{})
+		if err != nil {
+			t.Fatalf("Convert(%q): %v", login, err)
+		}
+		if changed || string(got) != string(in) {
+			t.Errorf("%q: changed=%v, want the entry left unchanged", login, changed)
+		}
+	}
+}

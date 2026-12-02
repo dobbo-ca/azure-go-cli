@@ -8,6 +8,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/public"
+	"github.com/cdobbyn/azure-go-cli/pkg/config"
 	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 )
 
@@ -16,6 +17,9 @@ import (
 type MSALInteractiveCredential struct {
 	client public.Client
 	scopes []string
+	// account is the signed-in account: the one Authenticate signed in, else
+	// the saved authentication record's (looked up on first use).
+	account public.Account
 }
 
 // interactiveOpts returns MSAL options for AcquireTokenInteractive, opening
@@ -70,7 +74,7 @@ func NewMSALInteractiveCredential() (*MSALInteractiveCredential, error) {
 		return nil, fmt.Errorf("failed to create cache: %w", err)
 	}
 
-	client, err := public.New(
+	client, err := NewPublicClient(
 		"04b07795-8ddb-461a-bbee-02f9e1bf7b46",
 		public.WithAuthority(authority),
 		public.WithCache(cacheAccessor),
@@ -96,6 +100,7 @@ func (m *MSALInteractiveCredential) Authenticate(ctx context.Context) (azidentit
 
 	// Convert MSAL account to AuthenticationRecord for compatibility
 	account := result.Account
+	m.account = account
 	authRecord := azidentity.AuthenticationRecord{
 		Authority:     account.Environment,
 		HomeAccountID: account.HomeAccountID,
@@ -108,28 +113,57 @@ func (m *MSALInteractiveCredential) Authenticate(ctx context.Context) (azidentit
 	return authRecord, nil
 }
 
-// GetToken implements azcore.TokenCredential interface
+// GetToken implements azcore.TokenCredential interface. It is silent only,
+// like the Python Azure CLI: outside az login (which calls Authenticate
+// first) a failure asks for az login instead of opening a browser.
 func (m *MSALInteractiveCredential) GetToken(ctx context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
-	// Try silent acquisition first
-	accounts, err := m.client.Accounts(ctx)
-	if err == nil && len(accounts) > 0 {
-		result, err := m.client.AcquireTokenSilent(ctx, m.scopes, public.WithSilentAccount(accounts[0]))
-		if err == nil {
-			return azcore.AccessToken{
-				Token:     result.AccessToken,
-				ExpiresOn: result.ExpiresOn,
-			}, nil
+	scopes := opts.Scopes
+	if len(scopes) == 0 {
+		scopes = m.scopes
+	}
+	if m.account.HomeAccountID == "" {
+		account, err := m.savedAccount(ctx)
+		if err != nil {
+			return azcore.AccessToken{}, err
 		}
+		m.account = account
 	}
 
-	// If silent fails, fall back to interactive
-	result, err := acquireInteractive(ctx, m.client, m.scopes)
+	silentOpts := []public.AcquireSilentOption{public.WithSilentAccount(m.account)}
+	if opts.Claims != "" {
+		silentOpts = append(silentOpts, public.WithClaims(opts.Claims))
+	}
+	if opts.TenantID != "" {
+		silentOpts = append(silentOpts, public.WithTenantID(opts.TenantID))
+	}
+	result, err := m.client.AcquireTokenSilent(ctx, scopes, silentOpts...)
 	if err != nil {
-		return azcore.AccessToken{}, fmt.Errorf("failed to acquire token: %w", err)
+		return azcore.AccessToken{}, loginRequired(err, opts.TenantID, scopes, opts.Claims)
 	}
-
 	return azcore.AccessToken{
 		Token:     result.AccessToken,
 		ExpiresOn: result.ExpiresOn,
 	}, nil
+}
+
+// savedAccount finds the account of the saved authentication record in the
+// MSAL cache by home account ID, as the Python Azure CLI's UserCredential
+// does by username, so a cache that holds several accounts can't hand out
+// another user's token.
+func (m *MSALInteractiveCredential) savedAccount(ctx context.Context) (public.Account, error) {
+	profile, err := config.Load()
+	if err != nil || profile.AuthenticationRecord == nil || profile.AuthenticationRecord.HomeAccountID == "" {
+		return public.Account{}, fmt.Errorf("no authentication record found. Please run 'az login'")
+	}
+	rec := profile.AuthenticationRecord
+	accounts, err := m.client.Accounts(ctx)
+	if err != nil {
+		return public.Account{}, fmt.Errorf("failed to read the MSAL token cache: %w", err)
+	}
+	for _, a := range accounts {
+		if a.HomeAccountID == rec.HomeAccountID {
+			return a, nil
+		}
+	}
+	return public.Account{}, fmt.Errorf("user '%s' does not exist in MSAL token cache. Run `az login`", rec.Username)
 }
