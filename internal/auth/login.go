@@ -2,18 +2,93 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"runtime"
 	"strings"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/cdobbyn/azure-go-cli/pkg/azure"
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
 	"github.com/cdobbyn/azure-go-cli/pkg/logger"
+	"github.com/google/uuid"
 	"github.com/manifoldco/promptui"
+	"golang.org/x/term"
 )
 
 const subscriptionThreshold = 10
 
-func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, tenantFilter string, useAzureCLI, useDeviceCode bool, brokerMode string) error {
+// tenantLevelAccountName is the name Python azure-cli gives the account it
+// makes for a tenant with no subscriptions (_TENANT_LEVEL_ACCOUNT_NAME).
+const tenantLevelAccountName = "N/A(tenant level account)"
+
+// cloudShellLoginWarning is Python azure-cli's _CLOUD_CONSOLE_LOGIN_WARNING.
+const cloudShellLoginWarning = "Cloud Shell is automatically authenticated under the initial account signed-in with." +
+	" Run 'az login' only if you need to use a different account"
+
+// authorityHost is the Microsoft Entra endpoint used to resolve a tenant
+// domain to its ID. Tests point it at a local server.
+var authorityHost = "https://login.microsoftonline.com"
+
+// canShowSelector reports whether the pickers can run: Python only shows its
+// subscription selector when both stdin and stdout are terminals.
+var canShowSelector = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+// LoginOptions are the az login flags.
+type LoginOptions struct {
+	ForceTenantSelection bool
+	Subscription         string
+	Tenant               string
+	UseAzureCLI          bool
+	UseDeviceCode        bool
+	BrokerMode           string
+	// Scopes are sent in the sign-in request (--scope).
+	Scopes []string
+	// ClaimsChallenge is the base64-encoded claims challenge (--claims-challenge).
+	ClaimsChallenge           string
+	SkipSubscriptionDiscovery bool
+	AllowNoSubscriptions      bool
+}
+
+func Login(ctx context.Context, o LoginOptions) error {
+	if o.SkipSubscriptionDiscovery && o.Tenant == "" {
+		return fmt.Errorf("usage error: '--skip-subscription-discovery' requires '--tenant'")
+	}
+	if o.SkipSubscriptionDiscovery && o.Subscription != "" && !isGUID(o.Subscription) {
+		return fmt.Errorf("usage error: '--subscription' must be a subscription ID (GUID), not a name, " +
+			"when combined with '--skip-subscription-discovery'.")
+	}
+	claims := ""
+	if o.ClaimsChallenge != "" {
+		decoded, err := base64.StdEncoding.DecodeString(o.ClaimsChallenge)
+		if err != nil {
+			return fmt.Errorf("invalid --claims-challenge: %w", err)
+		}
+		claims = string(decoded)
+	}
+
+	tenant := o.Tenant
+	if tenant != "" {
+		resolved, err := resolveTenant(ctx, http.DefaultClient, tenant)
+		if err != nil {
+			return err
+		}
+		tenant = resolved
+	}
+
+	if os.Getenv("ACC_CLOUD") != "" {
+		logger.Warning(cloudShellLoginWarning)
+	}
+
+	useDeviceCode := o.UseDeviceCode
+	brokerMode := o.BrokerMode
 	// The device code flow signs in without the WAM broker.
 	if useDeviceCode {
 		if brokerMode == BrokerAlways {
@@ -21,10 +96,18 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 		}
 		brokerMode = BrokerNever
 	}
+	// Our WAM binding cannot send a claims challenge, so a challenge goes
+	// through the browser, which can.
+	if claims != "" && !o.UseAzureCLI {
+		if brokerMode == BrokerAlways {
+			return fmt.Errorf("--broker always cannot be combined with --claims-challenge")
+		}
+		brokerMode = BrokerNever
+	}
 
 	// Pick the sign-in mode before touching the profile, so a --broker always
 	// failure leaves the existing login intact.
-	setAuthMode, err := chooseAuthMode(useAzureCLI, brokerMode, azure.StartBroker)
+	setAuthMode, err := chooseAuthMode(o.UseAzureCLI, brokerMode, azure.StartBroker)
 	if err != nil {
 		return err
 	}
@@ -32,6 +115,16 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 	if authMode == azure.AuthModeDefault {
 		authMode = ""
 	}
+
+	// Like Python, fall back to the device code flow where no browser can open.
+	if authMode == "" && !useDeviceCode && !canLaunchBrowser(runtime.GOOS, os.Getenv) {
+		logger.Debug("No web browser is available. Fall back to device code.")
+		useDeviceCode = true
+	}
+
+	// Remember the default subscription before the profile is cleared, so a
+	// login with no picker can keep it (Python's _set_subscriptions).
+	previousDefault := previousDefaultSubscription()
 
 	// Clear any existing profile to ensure fresh login
 	// This prevents old subscription data from persisting if the new login fails.
@@ -43,34 +136,37 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 
 	azure.SetAuthMode(setAuthMode)
 	azure.SetDeviceCode(useDeviceCode)
+	azure.SetLoginOptions(azure.LoginOptions{Tenant: tenant, Scopes: o.Scopes, Claims: claims})
 
-	if useAzureCLI {
+	if o.UseAzureCLI {
 		logger.Println("Borrowing tokens from the Azure CLI (az). Make sure you are already signed in with 'az login'.")
 		logger.Println("")
 	} else if authMode == azure.AuthModeBroker {
 		logger.Println("Signing in with Windows (WAM broker).")
 		logger.Println("")
 	} else if !useDeviceCode {
-		logger.Println("A web browser has been opened at https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize.")
+		logger.Println("A web browser has been opened at %s.", azure.LoginAuthorizeURL())
 		logger.Println("Please continue the login in the web browser.")
 		logger.Println("If no web browser is available or if the web browser fails to open, use device code flow with `az login --use-device-code`.")
 		logger.Println("")
 	}
 
-	// Use interactive browser credential (matches official Azure CLI behavior),
-	// or the Azure CLI credential in azure-cli mode
-	cred, err := azure.BaseCredential()
-	if err != nil {
-		return fmt.Errorf("failed to create credential: %w", err)
+	// Sign in ONCE (browser, device code, WAM, or the borrowed Azure CLI
+	// session), then find the subscriptions: in every tenant, or with
+	// --tenant only in that tenant (Python's find_using_specific_tenant).
+	discover := func() ([]azure.TenantInfo, azidentity.AuthenticationRecord, error) {
+		cred, err := azure.BaseCredential()
+		if err != nil {
+			return nil, azidentity.AuthenticationRecord{}, fmt.Errorf("failed to create credential: %w", err)
+		}
+		authRecord, err := azure.Authenticate(ctx, cred)
+		if err != nil {
+			return nil, authRecord, err
+		}
+		infos, err := discoverSubscriptions(ctx, cred, authRecord, tenant, o)
+		return infos, authRecord, err
 	}
-
-	// Discover subscriptions across all tenants
-	// This will:
-	// 1. Trigger interactive browser authentication (ONE TIME)
-	// 2. List all tenants (home + guest)
-	// 3. For each tenant, get subscriptions silently using cached tokens
-	logger.Info("Retrieving tenants and subscriptions for the selection...")
-	tenantInfos, authRecord, err := azure.DiscoverAllSubscriptionsWithAuth(ctx, cred)
+	tenantInfos, authRecord, err := discover()
 	if err != nil && authMode == azure.AuthModeBroker && brokerMode != BrokerAlways && ctx.Err() == nil {
 		// Any broker failure (unavailable, or a WAM dialog that dies on a
 		// broken VDI image) gets one retry in the browser flow, unless
@@ -81,10 +177,7 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 		brokerErr := err
 		authMode = ""
 		azure.SetAuthMode(azure.AuthModeDefault)
-		if cred, err = azure.BaseCredential(); err != nil {
-			return fmt.Errorf("failed to create credential: %w", err)
-		}
-		tenantInfos, authRecord, err = azure.DiscoverAllSubscriptionsWithAuth(ctx, cred)
+		tenantInfos, authRecord, err = discover()
 		if err != nil {
 			err = fmt.Errorf("%w (Windows sign-in also failed: %v)", err, brokerErr)
 		}
@@ -93,28 +186,32 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 		return fmt.Errorf("failed to discover subscriptions: %w", err)
 	}
 
-	// If a specific tenant was requested, narrow discovery to just that tenant.
-	// The subscription selection below is unchanged: --subscription still selects
-	// non-interactively, otherwise the user is prompted among this tenant's subs.
-	if tenantFilter != "" {
-		filtered := filterTenants(tenantInfos, tenantFilter)
-		if len(filtered) == 0 {
-			return fmt.Errorf("tenant '%s' not found among accessible tenants", tenantFilter)
-		}
-		tenantInfos = filtered
-	}
-
-	// Separate tenants with subscriptions from MFA-blocked tenants
+	// Separate tenants with subscriptions from MFA-blocked tenants. A tenant
+	// with no subscriptions gets a tenant level account with
+	// --allow-no-subscriptions, or in bare --skip-subscription-discovery mode.
+	bareMode := o.SkipSubscriptionDiscovery && o.Subscription == ""
 	var activeTenants []azure.TenantInfo
 	var mfaTenants []azure.TenantInfo
+	var pickable []azure.TenantInfo // tenant picker entries, in discovery order
 	for _, t := range tenantInfos {
-		if t.NeedsMFA {
+		switch {
+		case t.NeedsMFA:
 			mfaTenants = append(mfaTenants, t)
-		} else if len(t.Subscriptions) > 0 {
+		case len(t.Subscriptions) > 0:
 			activeTenants = append(activeTenants, t)
+		case o.AllowNoSubscriptions || bareMode:
+			t.Subscriptions = []config.Subscription{tenantLevelAccount(t.TenantID)}
+			activeTenants = append(activeTenants, t)
+		default:
+			continue
 		}
+		pickable = append(pickable, t)
 	}
 
+	if len(activeTenants) == 0 && o.SkipSubscriptionDiscovery && o.Subscription != "" {
+		return fmt.Errorf("The subscription '%s' could not be retrieved for '%s'. "+
+			"Ensure the subscription exists and that you have access to it.", o.Subscription, authRecord.Username)
+	}
 	if len(activeTenants) == 0 && len(mfaTenants) == 0 {
 		return fmt.Errorf("no tenants with subscriptions found")
 	}
@@ -126,26 +223,59 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 	}
 
 	var selectedSub *config.Subscription
+	interactive := canShowSelector()
 
 	// Decide whether to use two-step or flat selection
-	useTenantSelection := forceTenantSelection || len(allSubscriptions) > subscriptionThreshold
+	useTenantSelection := o.ForceTenantSelection || len(allSubscriptions) > subscriptionThreshold
 
-	if subscriptionFilter != "" {
-		// Non-interactive: --subscription names exactly which subscription to use,
-		// so skip the picker entirely (browser auth above may still open, which is
-		// acceptable for agent workloads).
-		selectedSub = resolveSubscription(allSubscriptions, subscriptionFilter)
-		if selectedSub == nil {
-			msg := fmt.Sprintf("subscription '%s' not found among accessible subscriptions", subscriptionFilter)
+	if o.Subscription != "" {
+		// Non-interactive: --subscription names which subscription to use, so
+		// skip the picker unless the name matches more than one (Python).
+		matches := matchSubscriptions(allSubscriptions, o.Subscription)
+		switch {
+		case len(matches) == 1:
+			selectedSub = &matches[0]
+		case len(matches) > 1 && interactive:
+			selectedSub, err = promptForSubscriptionFlatWithMFA(ctx, keepSubscriptions(activeTenants, matches), nil)
+			if err != nil {
+				return fmt.Errorf("failed to select subscription: %w", err)
+			}
+		case len(matches) > 1:
+			ids := make([]string, len(matches))
+			for i, m := range matches {
+				ids[i] = m.ID
+			}
+			return fmt.Errorf("subscription '%s' matches more than one subscription (%s); use the subscription ID", o.Subscription, strings.Join(ids, ", "))
+		case o.SkipSubscriptionDiscovery:
+			// Only reachable with --allow-no-subscriptions: the tenant level
+			// account is all there is.
+			logger.Warning("Subscription '%s' not found. Profile has tenant-level account only.", o.Subscription)
+			selectedSub = pickDefaultSubscription(allSubscriptions, previousDefault)
+		default:
+			msg := fmt.Sprintf("subscription '%s' not found among accessible subscriptions", o.Subscription)
 			if len(mfaTenants) > 0 {
-				msg += "; some tenants require interactive sign-in — run 'az login' without --subscription to sign in to them"
+				msg += "; some tenants require interactive sign-in, run 'az login --tenant <id>' to sign in to them: " + tenantIDNames(mfaTenants)
 			}
 			return fmt.Errorf("%s", msg)
 		}
+	} else if !interactive || o.SkipSubscriptionDiscovery {
+		// No terminal for a picker (or nothing to pick from): keep the
+		// previous default if it is still there, else the first Enabled
+		// subscription, as Python does.
+		if len(mfaTenants) > 0 {
+			logger.Warning("If you need to access subscriptions in the following tenants, please use `az login --tenant TENANT_ID`.")
+			for _, t := range mfaTenants {
+				logger.Warning("%s", azure.TenantIDName(t.TenantID, t.DisplayName))
+			}
+		}
+		if len(allSubscriptions) == 0 {
+			return fmt.Errorf("no subscriptions found; the tenants that have them require interactive sign-in, run 'az login --tenant <id>' for one of: %s", tenantIDNames(mfaTenants))
+		}
+		selectedSub = pickDefaultSubscription(allSubscriptions, previousDefault)
 	} else if useTenantSelection {
 		// Two-step: tenant first, then subscription
 		logger.Debug("Using two-step selection (tenant then subscription)")
-		selectedTenant, err := promptForTenant(tenantInfos)
+		selectedTenant, err := promptForTenant(pickable)
 		if err != nil {
 			return fmt.Errorf("failed to select tenant: %w", err)
 		}
@@ -199,7 +329,7 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 	}
 	// azure-cli mode has no MSAL authentication record - tokens are borrowed
 	// from the Python Azure CLI's own cache on every request instead.
-	if !useAzureCLI {
+	if !o.UseAzureCLI {
 		profile.AuthenticationRecord = &authRecord
 	}
 	if authMode == azure.AuthModeBroker {
@@ -219,32 +349,189 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 	return nil
 }
 
-// resolveSubscription returns the subscription matching query by exact ID or
-// name, or nil if none match. Mirrors the matching used by 'az account set'.
-func resolveSubscription(subs []config.Subscription, query string) *config.Subscription {
+// discoverSubscriptions finds the subscriptions after sign-in. Without a
+// tenant it searches every tenant. With a tenant it lists only that tenant's
+// subscriptions, gets just --subscription with --skip-subscription-discovery,
+// or (bare mode) makes no ARM call. A tenant with nothing found is returned
+// with no subscriptions.
+func discoverSubscriptions(ctx context.Context, cred azcore.TokenCredential, authRecord azidentity.AuthenticationRecord, tenant string, o LoginOptions) ([]azure.TenantInfo, error) {
+	if tenant == "" {
+		logger.Info("Retrieving tenants and subscriptions for the selection...")
+		return azure.DiscoverAllSubscriptions(ctx, cred, authRecord)
+	}
+	info := azure.TenantInfo{TenantID: tenant}
+	if o.SkipSubscriptionDiscovery && o.Subscription == "" {
+		return []azure.TenantInfo{info}, nil
+	}
+	tenantCred, err := azure.TenantCredential(tenant, authRecord)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create credential for tenant %s: %w", tenant, err)
+	}
+	if o.SkipSubscriptionDiscovery {
+		sub, err := azure.GetSubscription(ctx, tenant, o.Subscription, tenantCred)
+		if err != nil {
+			logger.Warning("Failed to retrieve subscription %s: %v", o.Subscription, err)
+			return []azure.TenantInfo{info}, nil
+		}
+		info.Subscriptions = []config.Subscription{*sub}
+		return []azure.TenantInfo{info}, nil
+	}
+	logger.Info("Retrieving subscriptions for the selection...")
+	subs, err := azure.DiscoverTenantSubscriptions(ctx, tenant, tenantCred)
+	if err != nil {
+		return nil, err
+	}
+	info.Subscriptions = subs
+	return []azure.TenantInfo{info}, nil
+}
+
+// tenantLevelAccount is the account Python makes for a tenant with no
+// subscriptions (_build_tenant_level_accounts): the tenant ID stands in for
+// the subscription ID.
+func tenantLevelAccount(tenantID string) config.Subscription {
+	return config.Subscription{
+		ID:              tenantID,
+		Name:            tenantLevelAccountName,
+		State:           "Enabled",
+		TenantID:        tenantID,
+		EnvironmentName: "AzureCloud",
+	}
+}
+
+// matchSubscriptions returns the subscriptions whose ID or name equals query,
+// ignoring case, as Python's az login --subscription does.
+func matchSubscriptions(subs []config.Subscription, query string) []config.Subscription {
 	if query == "" {
 		return nil
 	}
-	for i := range subs {
-		if subs[i].ID == query || subs[i].Name == query {
-			return &subs[i]
+	var out []config.Subscription
+	for _, s := range subs {
+		if strings.EqualFold(s.ID, query) || strings.EqualFold(s.Name, query) {
+			out = append(out, s)
 		}
 	}
-	return nil
+	return out
 }
 
-// filterTenants returns the tenants whose ID or default domain matches the
-// requested tenant (case-insensitive). Used by `az login --tenant` to scope the
-// login to a single tenant.
-func filterTenants(tenants []azure.TenantInfo, want string) []azure.TenantInfo {
-	want = strings.ToLower(strings.TrimSpace(want))
+// keepSubscriptions returns the tenants cut down to the subscriptions in
+// keep, dropping tenants left with none.
+func keepSubscriptions(tenants []azure.TenantInfo, keep []config.Subscription) []azure.TenantInfo {
+	ids := make(map[string]bool, len(keep))
+	for _, s := range keep {
+		ids[s.ID] = true
+	}
 	var out []azure.TenantInfo
 	for _, t := range tenants {
-		if strings.ToLower(t.TenantID) == want || strings.ToLower(t.DefaultDomain) == want {
+		var subs []config.Subscription
+		for _, s := range t.Subscriptions {
+			if ids[s.ID] {
+				subs = append(subs, s)
+			}
+		}
+		if len(subs) > 0 {
+			t.Subscriptions = subs
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// pickDefaultSubscription chooses the default when no picker runs: the
+// previous default if it is still present, else the first Enabled
+// subscription, else the first (Python's _set_subscriptions and
+// _pick_working_subscription). subs must not be empty.
+func pickDefaultSubscription(subs []config.Subscription, previousID string) *config.Subscription {
+	if previousID != "" {
+		for i := range subs {
+			if strings.EqualFold(subs[i].ID, previousID) {
+				return &subs[i]
+			}
+		}
+	}
+	for i := range subs {
+		if subs[i].State == "Enabled" {
+			return &subs[i]
+		}
+	}
+	return &subs[0]
+}
+
+// previousDefaultSubscription returns the default subscription ID of the
+// saved profile, or "" if there is none.
+func previousDefaultSubscription() string {
+	profile, err := config.Load()
+	if err != nil {
+		return ""
+	}
+	for _, s := range profile.Subscriptions {
+		if s.IsDefault {
+			return s.ID
+		}
+	}
+	return ""
+}
+
+func tenantIDNames(tenants []azure.TenantInfo) string {
+	names := make([]string, len(tenants))
+	for i, t := range tenants {
+		names[i] = azure.TenantIDName(t.TenantID, t.DisplayName)
+	}
+	return strings.Join(names, ", ")
+}
+
+// canLaunchBrowser reports whether az login can open a browser. Like Python
+// (can_launch_browser, is_github_codespaces, in_cloud_console) it says no in
+// GitHub Codespaces, in Cloud Shell, and on Linux with no display.
+func canLaunchBrowser(goos string, getenv func(string) string) bool {
+	if getenv("CODESPACES") == "true" || getenv("ACC_CLOUD") != "" {
+		return false
+	}
+	return goos != "linux" || getenv("DISPLAY") != "" || getenv("WAYLAND_DISPLAY") != ""
+}
+
+// isGUID reports whether s parses as a UUID, as Python's is_guid does.
+func isGUID(s string) bool {
+	_, err := uuid.Parse(s)
+	return err == nil
+}
+
+// resolveTenant turns a tenant domain into its tenant ID with the OpenID
+// configuration document, as Python's validate_tenant does. A GUID is
+// returned unchanged.
+func resolveTenant(ctx context.Context, client *http.Client, tenant string) (string, error) {
+	if isGUID(tenant) {
+		return tenant, nil
+	}
+	url := fmt.Sprintf("%s/%s/v2.0/.well-known/openid-configuration", authorityHost, tenant)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve tenant '%s': %w", tenant, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve tenant '%s': %w", tenant, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve tenant '%s': %w", tenant, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("failed to resolve tenant '%s'.\n\nError detail: %s", tenant, body)
+	}
+	// Example issuer: https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0
+	var doc struct {
+		Issuer string `json:"issuer"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", fmt.Errorf("failed to resolve tenant '%s': %w", tenant, err)
+	}
+	parts := strings.Split(doc.Issuer, "/")
+	if len(parts) < 4 || parts[3] == "" {
+		return "", fmt.Errorf("failed to resolve tenant '%s': unexpected issuer %q", tenant, doc.Issuer)
+	}
+	logger.Debug("Resolved tenant domain name %s to GUID %s", tenant, parts[3])
+	return parts[3], nil
 }
 
 func promptForTenant(tenantInfos []azure.TenantInfo) (*azure.TenantInfo, error) {

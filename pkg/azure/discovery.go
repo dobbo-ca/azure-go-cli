@@ -24,37 +24,41 @@ type TenantInfo struct {
 	NeedsMFA      bool // True if tenant requires interactive auth (e.g., Conditional Access MFA)
 }
 
-// DiscoverAllSubscriptionsWithAuth discovers subscriptions across all tenants
-// This matches the official Azure CLI flow:
-// 1. Authenticate once with "organizations" endpoint (triggers browser)
-// 2. List all tenants (includes home + guest tenants)
-// 3. For each tenant, create tenant-specific credential and get subscriptions silently
-func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.TokenCredential) ([]TenantInfo, azidentity.AuthenticationRecord, error) {
-	// Step 1: Get authentication record from the base credential
-	// This will trigger interactive authentication ONCE
-	var authRecord azidentity.AuthenticationRecord
-	var err error
-
-	// First, trigger authentication by calling Authenticate if available
-	// This gets us the authentication record AND authenticates the user
-	// Only the azure-cli mode credential has no explicit Authenticate step: it
-	// borrows an already-authenticated Python Azure CLI session, so authRecord
-	// stays zero-value. Every other mode must still authenticate here.
+// Authenticate signs in with the base credential (this opens the browser,
+// device code or WAM prompt ONCE) and returns the authentication record.
+// Only the azure-cli mode credential has no explicit Authenticate step: it
+// borrows an already-authenticated Python Azure CLI session, so the record
+// stays zero-value. Every other mode must still authenticate here.
+func Authenticate(ctx context.Context, baseCred azcore.TokenCredential) (azidentity.AuthenticationRecord, error) {
 	if authCred, ok := baseCred.(interface {
 		Authenticate(context.Context) (azidentity.AuthenticationRecord, error)
 	}); ok {
-		authRecord, err = authCred.Authenticate(ctx)
+		authRecord, err := authCred.Authenticate(ctx)
 		if err != nil {
-			return nil, azidentity.AuthenticationRecord{}, fmt.Errorf("failed to authenticate: %w", err)
+			return azidentity.AuthenticationRecord{}, fmt.Errorf("failed to authenticate: %w", err)
 		}
-	} else if authMode() != AuthModeAzureCLI {
-		return nil, azidentity.AuthenticationRecord{}, fmt.Errorf("credential does not support Authenticate method")
+		return authRecord, nil
 	}
+	if authMode() != AuthModeAzureCLI {
+		return azidentity.AuthenticationRecord{}, fmt.Errorf("credential does not support Authenticate method")
+	}
+	return azidentity.AuthenticationRecord{}, nil
+}
 
-	// Step 2: List ALL tenants using the base credential
+// DiscoverAllSubscriptions discovers subscriptions across all tenants after
+// Authenticate. This matches the official Azure CLI flow
+// (find_using_common_tenant):
+// 1. List all tenants (includes home + guest tenants)
+// 2. For each tenant, create tenant-specific credential and get subscriptions silently
+//
+// A tenant whose listing succeeded with no subscriptions is returned with no
+// subscriptions and NeedsMFA false, so az login --allow-no-subscriptions can
+// make a tenant level account for it.
+func DiscoverAllSubscriptions(ctx context.Context, baseCred azcore.TokenCredential, authRecord azidentity.AuthenticationRecord) ([]TenantInfo, error) {
+	// Step 1: List ALL tenants using the base credential
 	tenantsClient, err := armsubscriptions.NewTenantsClient(baseCred, nil)
 	if err != nil {
-		return nil, authRecord, fmt.Errorf("failed to create tenants client: %w", err)
+		return nil, fmt.Errorf("failed to create tenants client: %w", err)
 	}
 
 	var allTenants []*armsubscriptions.TenantIDDescription
@@ -62,7 +66,7 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 	for tenantPager.More() {
 		tenantPage, err := tenantPager.NextPage(ctx)
 		if err != nil {
-			return nil, authRecord, fmt.Errorf("failed to list tenants: %w", err)
+			return nil, fmt.Errorf("failed to list tenants: %w", err)
 		}
 		allTenants = append(allTenants, tenantPage.Value...)
 	}
@@ -81,10 +85,11 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 		logger.Debug("  - %s (Tenant ID: %s)", displayName, *t.TenantID)
 	}
 
-	// Step 3: For each tenant, create tenant-specific credential and get subscriptions
+	// Step 2: For each tenant, create tenant-specific credential and get subscriptions
 	// This matches Python CLI: create new credential per tenant with shared cache
 	tenantInfos := []TenantInfo{}
-	seenSubscriptions := make(map[string]bool) // For deduplication
+	firstTenant := make(map[string]string) // subscription ID -> first tenant that listed it
+	var emptyTenants []string
 
 	for _, tenant := range allTenants {
 		if tenant.TenantID == nil {
@@ -120,7 +125,9 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 
 		// List subscriptions in this tenant
 		var tenantSubs []config.Subscription
+		listed := 0
 		mfaRequired := false
+		listFailed := false
 		subsPager := subsClient.NewListPager(nil)
 		for subsPager.More() {
 			subsPage, err := subsPager.NextPage(ctx)
@@ -133,6 +140,7 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 				} else {
 					logger.Warning("Failed to list subscriptions for tenant '%s' (%s): %s", tenantDisplay, tenantID, failureReason(err))
 					logger.Info("You may not have sufficient permissions in this tenant")
+					listFailed = true
 				}
 				break
 			}
@@ -143,12 +151,17 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 				}
 
 				subID := *sub.SubscriptionID
+				listed++
 
-				// De-duplicate: if we've seen this subscription, skip it
-				if seenSubscriptions[subID] {
+				// When a subscription can be listed by multiple tenants, only
+				// the first appearance is retained (Python warns the same way).
+				if first, seen := firstTenant[subID]; seen {
+					logger.Warning("Subscription %s '%s' can be accessed from tenants %s(default) and %s. "+
+						"To select a specific tenant when accessing this subscription, use 'az login --tenant TENANT_ID'.",
+						subID, *sub.DisplayName, first, tenantID)
 					continue
 				}
-				seenSubscriptions[subID] = true
+				firstTenant[subID] = tenantID
 
 				subscription := config.Subscription{
 					ID:              subID,
@@ -171,17 +184,32 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 				DefaultDomain: GetStringValue(tenant.DefaultDomain),
 				NeedsMFA:      true,
 			})
-		} else if len(tenantSubs) > 0 {
+		} else if listed > 0 {
 			logger.Debug("Found %d subscription(s) in tenant '%s'", len(tenantSubs), tenantDisplay)
+			if len(tenantSubs) > 0 {
+				tenantInfos = append(tenantInfos, TenantInfo{
+					TenantID:      tenantID,
+					DisplayName:   tenantDisplay,
+					DefaultDomain: GetStringValue(tenant.DefaultDomain),
+					Subscriptions: tenantSubs,
+				})
+			}
+		} else if !listFailed {
+			logger.Debug("No subscriptions found in tenant '%s'", tenantDisplay)
+			emptyTenants = append(emptyTenants, TenantIDName(tenantID, GetStringValue(tenant.DisplayName)))
 			tenantInfos = append(tenantInfos, TenantInfo{
 				TenantID:      tenantID,
 				DisplayName:   tenantDisplay,
 				DefaultDomain: GetStringValue(tenant.DefaultDomain),
-				Subscriptions: tenantSubs,
 			})
-		} else {
-			logger.Debug("No subscriptions found in tenant '%s'", tenantDisplay)
-			logger.Info("You may not have any subscriptions or sufficient permissions in tenant '%s'", tenantDisplay)
+		}
+	}
+
+	if len(emptyTenants) > 0 {
+		logger.Warning("The following tenants don't contain accessible subscriptions. " +
+			"Use `az login --allow-no-subscriptions` to have tenant level access.")
+		for _, t := range emptyTenants {
+			logger.Warning("%s", t)
 		}
 	}
 
@@ -191,7 +219,16 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 	}
 	logger.Info("Discovery complete: Found %d subscription(s) across %d tenant(s)", totalSubs, len(tenantInfos))
 
-	return tenantInfos, authRecord, nil
+	return tenantInfos, nil
+}
+
+// TenantIDName formats a tenant the way Python's discovery warnings do:
+// "<id> '<display name>'", or just the ID when it has no display name.
+func TenantIDName(tenantID, displayName string) string {
+	if displayName == "" {
+		return tenantID
+	}
+	return fmt.Sprintf("%s '%s'", tenantID, displayName)
 }
 
 // createTenantCredential creates a tenant-specific credential for silent token acquisition
@@ -467,6 +504,31 @@ func DiscoverTenantSubscriptions(ctx context.Context, tenantID string, cred azco
 	}
 
 	return subs, nil
+}
+
+// GetSubscription gets one subscription by ID with GET /subscriptions/{id},
+// without listing all of them. This is the fast path of az login
+// --skip-subscription-discovery --subscription (Python's
+// find_specific_subscriptions).
+func GetSubscription(ctx context.Context, tenantID, subscriptionID string, cred azcore.TokenCredential) (*config.Subscription, error) {
+	subsClient, err := armsubscriptions.NewClient(cred, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create subscriptions client: %w", err)
+	}
+	res, err := subsClient.Get(ctx, subscriptionID, nil)
+	if err != nil {
+		return nil, err
+	}
+	sub := &config.Subscription{
+		ID:              GetStringValue(res.SubscriptionID),
+		Name:            GetStringValue(res.DisplayName),
+		TenantID:        tenantID,
+		EnvironmentName: "AzureCloud",
+	}
+	if res.State != nil {
+		sub.State = string(*res.State)
+	}
+	return sub, nil
 }
 
 // aadErrorDescription extracts the error_description from the JSON body that

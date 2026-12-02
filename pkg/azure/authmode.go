@@ -74,7 +74,7 @@ func BaseCredential() (azcore.TokenCredential, error) {
 		}
 		return azidentity.NewAzureCLICredential(nil)
 	case AuthModeBroker:
-		if cred, err := brokerCredential("organizations", true); cred != nil || err != nil {
+		if cred, err := brokerCredential(loginTenant(), true); cred != nil || err != nil {
 			return cred, err
 		}
 	}

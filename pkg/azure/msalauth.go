@@ -48,13 +48,70 @@ func DeviceCode() bool {
 	return useDeviceCode
 }
 
+// LoginOptions shape the sign-in that az login does (Python azure-cli's
+// --tenant, --scope and --claims-challenge).
+type LoginOptions struct {
+	// Tenant is the tenant ID to sign in to. Empty means "organizations".
+	Tenant string
+	// Scopes are requested by the sign-in. Empty means the ARM scope.
+	Scopes []string
+	// Claims is the decoded claims challenge to send with the sign-in.
+	Claims string
+}
+
+// loginOptions is set by az login before it signs in.
+var loginOptions LoginOptions
+
+// SetLoginOptions sets the tenant, scopes and claims of the next sign-in.
+func SetLoginOptions(opts LoginOptions) {
+	loginOptions = opts
+}
+
+// loginTenant returns the tenant segment of the sign-in authority, as
+// Python's _get_authority_url does: the requested tenant, else organizations.
+func loginTenant() string {
+	if loginOptions.Tenant != "" {
+		return loginOptions.Tenant
+	}
+	return "organizations"
+}
+
+// LoginAuthorizeURL returns the authorization endpoint of the sign-in
+// authority, for the "A web browser has been opened at ..." message.
+func LoginAuthorizeURL() string {
+	return "https://login.microsoftonline.com/" + loginTenant() + "/oauth2/v2.0/authorize"
+}
+
+// loginScopes returns the scopes for the sign-in request: --scope if given,
+// else def.
+func loginScopes(def []string) []string {
+	if len(loginOptions.Scopes) > 0 {
+		return loginOptions.Scopes
+	}
+	return def
+}
+
 // acquireInteractive signs the user in through the browser, or through the
 // device code flow when SetDeviceCode(true) was called.
 func acquireInteractive(ctx context.Context, client public.Client, scopes []string) (public.AuthResult, error) {
+	return acquireInteractiveWithClaims(ctx, client, scopes, "")
+}
+
+// acquireInteractiveWithClaims is acquireInteractive with a decoded claims
+// challenge, which Python passes to both the browser and device code flows.
+func acquireInteractiveWithClaims(ctx context.Context, client public.Client, scopes []string, claims string) (public.AuthResult, error) {
 	if !useDeviceCode {
-		return client.AcquireTokenInteractive(ctx, scopes, interactiveOpts()...)
+		opts := interactiveOpts()
+		if claims != "" {
+			opts = append(opts, public.WithClaims(claims))
+		}
+		return client.AcquireTokenInteractive(ctx, scopes, opts...)
 	}
-	dc, err := client.AcquireTokenByDeviceCode(ctx, scopes)
+	var dcOpts []public.AcquireByDeviceCodeOption
+	if claims != "" {
+		dcOpts = append(dcOpts, public.WithClaims(claims))
+	}
+	dc, err := client.AcquireTokenByDeviceCode(ctx, scopes, dcOpts...)
 	if err != nil {
 		return public.AuthResult{}, err
 	}
@@ -62,11 +119,12 @@ func acquireInteractive(ctx context.Context, client public.Client, scopes []stri
 	return dc.AuthenticationResult(ctx)
 }
 
-// NewMSALInteractiveCredential creates the base credential for "organizations" authentication
+// NewMSALInteractiveCredential creates the base credential for the sign-in
+// authority: "organizations", or the tenant given to SetLoginOptions.
 func NewMSALInteractiveCredential() (*MSALInteractiveCredential, error) {
-	// Create MSAL PublicClientApplication with "organizations" authority
+	// Create MSAL PublicClientApplication with the sign-in authority.
 	// This is the same as Python CLI's initial authentication
-	authority := "https://login.microsoftonline.com/organizations"
+	authority := "https://login.microsoftonline.com/" + loginTenant()
 
 	// Get shared cache
 	cacheAccessor, err := GetSharedMSALCache()
@@ -93,7 +151,7 @@ func NewMSALInteractiveCredential() (*MSALInteractiveCredential, error) {
 func (m *MSALInteractiveCredential) Authenticate(ctx context.Context) (azidentity.AuthenticationRecord, error) {
 	// AcquireTokenInteractive opens browser for user authentication
 	// This is equivalent to Python CLI's acquire_token_interactive
-	result, err := acquireInteractive(ctx, m.client, m.scopes)
+	result, err := acquireInteractiveWithClaims(ctx, m.client, loginScopes(m.scopes), loginOptions.Claims)
 	if err != nil {
 		return azidentity.AuthenticationRecord{}, fmt.Errorf("interactive authentication failed: %w", err)
 	}

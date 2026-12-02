@@ -85,7 +85,7 @@ func NewBrokerCredential(tenantID string, interactive bool) (*BrokerCredential, 
 // record. Discovery calls this on the base credential; the broker account ID
 // it establishes is what every later silent acquisition keys off.
 func (b *BrokerCredential) Authenticate(ctx context.Context) (azidentity.AuthenticationRecord, error) {
-	res, err := b.token(ctx, b.authority, []string{"https://management.azure.com/.default"}, "")
+	res, err := b.token(ctx, b.authority, loginScopes([]string{"https://management.azure.com/.default"}), loginOptions.Claims)
 	if err != nil {
 		return azidentity.AuthenticationRecord{}, err
 	}
@@ -153,7 +153,7 @@ func (b *BrokerCredential) token(ctx context.Context, authority string, scopes [
 }
 
 func (b *BrokerCredential) interactiveSignIn(ctx context.Context, authority string, scopes []string, loginHint, claims string, extra map[string]string) (*msalruntime.AuthResult, error) {
-	res, err := msalruntime.SignInInteractively(ctx, authority, brokerClientID, scopes, 0, loginHint, claims, extra)
+	res, err := msalruntime.SignInInteractively(ctx, authority, brokerClientID, scopes, 0, loginHint, claims, withMSAPassthrough(extra))
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,18 @@ func (b *BrokerCredential) silent(ctx context.Context, authority string, scopes 
 		return nil, err
 	}
 	defer account.Close()
-	return msalruntime.AcquireTokenSilently(ctx, account, authority, brokerClientID, scopes, claims, extra)
+	return msalruntime.AcquireTokenSilently(ctx, account, authority, brokerClientID, scopes, claims, withMSAPassthrough(extra))
+}
+
+// withMSAPassthrough returns extra plus msal_request_type=consumer_passthrough,
+// which MSAL Python sends to WAM for azure-cli's enable_msa_passthrough so
+// that personal Microsoft accounts can sign in as guests of a tenant.
+func withMSAPassthrough(extra map[string]string) map[string]string {
+	out := map[string]string{"msal_request_type": "consumer_passthrough"}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
 }
 
 // SSHCertificate gets an Entra ID SSH certificate for the key in reqCnf
