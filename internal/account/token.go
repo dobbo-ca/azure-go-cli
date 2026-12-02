@@ -14,14 +14,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// TokenResponse matches the format expected by kubelogin
+// TokenResponse matches the Python Azure CLI's get-access-token output
+// (profile/custom.py); kubelogin reads it too. Subscription is omitted when
+// --tenant is given.
 type TokenResponse struct {
 	AccessToken  string `json:"accessToken"`
 	ExpiresOn    string `json:"expiresOn"`
-	Subscription string `json:"subscription"`
+	ExpiresOnTS  int64  `json:"expires_on"`
+	Subscription string `json:"subscription,omitempty"`
 	Tenant       string `json:"tenant"`
 	TokenType    string `json:"tokenType"`
 }
+
+// defaultScope is the Python Azure CLI's ARM scope (the cloud's
+// active_directory_resource_id plus /.default).
+const defaultScope = "https://management.core.windows.net//.default"
 
 // GetAccessToken retrieves an access token for a specific resource or scope
 func GetAccessToken(cmd *cobra.Command, resource string, scopes []string, subscriptionID, tenantID string) error {
@@ -37,41 +44,33 @@ func GetAccessToken(cmd *cobra.Command, resource string, scopes []string, subscr
 	logger.Debug("  subscription: %s", subscriptionID)
 	logger.Debug("  tenant: %s", tenantID)
 
-	// Get credentials
+	// The token's tenant is --tenant, else the tenant of --subscription (or
+	// of the default subscription), as Python's Profile.get_raw_token does.
 	var cred azcore.TokenCredential
 	var err error
 	if tenantID != "" {
-		cred, err = tenantCredential(tenantID)
-	} else {
-		cred, err = azure.GetCredential()
-	}
-	if err != nil {
-		return fmt.Errorf("failed to get credentials: %w", err)
-	}
-	logger.Debug("Successfully obtained credentials")
-
-	// Get subscription if not provided
-	if subscriptionID == "" && tenantID == "" {
-		subscriptionID, err = config.GetSubscription("")
-		if err != nil {
-			return fmt.Errorf("failed to get subscription: %w", err)
+		if cred, err = tenantCredential(tenantID); err != nil {
+			return fmt.Errorf("failed to get credentials: %w", err)
 		}
-		logger.Debug("Using subscription: %s", subscriptionID)
+	} else {
+		// Its errors are Python's get_subscription messages, shown as is.
+		var sub config.Subscription
+		if cred, sub, err = azure.GetCredentialForSubscription(subscriptionID); err != nil {
+			return err
+		}
+		subscriptionID, tenantID = sub.ID, sub.TenantID
 	}
 
 	// Resolve scopes: --scope takes precedence, then --resource, then default ARM
-	var tokenScopes []string
-	if len(scopes) > 0 {
-		tokenScopes = scopes
-	} else if resource != "" {
-		scope := resource + "/.default"
-		tokenScopes = []string{scope}
-	} else {
-		tokenScopes = []string{"https://management.azure.com/.default"}
+	tokenScopes := scopes
+	if len(tokenScopes) == 0 && resource != "" {
+		tokenScopes = []string{resource + "/.default"}
+	}
+	if len(tokenScopes) == 0 {
+		tokenScopes = []string{defaultScope}
 	}
 	logger.Debug("Requesting token with scopes: %v", tokenScopes)
 
-	// Get access token
 	token, err := cred.GetToken(ctx, policy.TokenRequestOptions{
 		Scopes: tokenScopes,
 	})
@@ -79,33 +78,21 @@ func GetAccessToken(cmd *cobra.Command, resource string, scopes []string, subscr
 		logger.Debug("Failed to get token: %v", err)
 		return fmt.Errorf("failed to get token: %w", err)
 	}
-	logger.Debug("Token acquired successfully")
-	logger.Debug("  Token length: %d", len(token.Token))
-	logger.Debug("  Expires: %s", token.ExpiresOn.Format("2006-01-02 15:04:05"))
 
-	// Format expiry time in the format expected by Azure SDK
-	// Format: "2006-01-02 15:04:05.999999"
-	expiresOn := token.ExpiresOn.Format("2006-01-02 15:04:05.000000")
+	return output.PrintJSON(cmd, tokenResponse(token, subscriptionID, tenantID))
+}
 
-	if tenantID != "" {
-		// Python omits subscription when --tenant is given
-		return output.PrintJSON(cmd, struct {
-			AccessToken string `json:"accessToken"`
-			ExpiresOn   string `json:"expiresOn"`
-			Tenant      string `json:"tenant"`
-			TokenType   string `json:"tokenType"`
-		}{token.Token, expiresOn, tenantID, "Bearer"})
-	}
-
-	response := TokenResponse{
+// tokenResponse builds the output. subscriptionID is "" when --tenant was
+// given. expiresOn is local time, like Python's datetime.fromtimestamp.
+func tokenResponse(token azcore.AccessToken, subscriptionID, tenantID string) TokenResponse {
+	return TokenResponse{
 		AccessToken:  token.Token,
-		ExpiresOn:    expiresOn,
+		ExpiresOn:    token.ExpiresOn.Local().Format("2006-01-02 15:04:05.000000"),
+		ExpiresOnTS:  token.ExpiresOn.Unix(),
 		Subscription: subscriptionID,
-		Tenant:       "", // We don't have tenant ID readily available
+		Tenant:       tenantID,
 		TokenType:    "Bearer",
 	}
-
-	return output.PrintJSON(cmd, response)
 }
 
 // resourceTypes maps --resource-type to the AzureCloud resource, as the
@@ -120,17 +107,19 @@ var resourceTypes = map[string]string{
 	"oss-rdbms": "https://ossrdbms-aad.database.windows.net",
 }
 
-// resolveResource turns --resource-type into a resource endpoint.
+// resolveResource turns --resource-type into a resource endpoint. Like
+// Python, --resource wins when both are given, but --resource-type must
+// still be a known type.
 func resolveResource(resource, resourceType string) (string, error) {
 	if resourceType == "" {
 		return resource, nil
 	}
-	if resource != "" {
-		return "", fmt.Errorf("please specify only one of resource and resource-type, not both")
-	}
 	r, ok := resourceTypes[resourceType]
 	if !ok {
 		return "", fmt.Errorf("invalid --resource-type %q: allowed values: aad-graph, arm, batch, data-lake, media, ms-graph, oss-rdbms", resourceType)
+	}
+	if resource != "" {
+		return resource, nil
 	}
 	return r, nil
 }

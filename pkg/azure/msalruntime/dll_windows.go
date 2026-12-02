@@ -90,6 +90,7 @@ var (
 	procSetRequestedScopes    = newProc("MSALRUNTIME_SetRequestedScopes")
 	procSetRedirectUri        = newProc("MSALRUNTIME_SetRedirectUri")
 	procSetAdditionalParam    = newProc("MSALRUNTIME_SetAdditionalParameter")
+	procSetDecodedClaims      = newProc("MSALRUNTIME_SetDecodedClaims")
 
 	procReleaseAsyncHandle   = newProc("MSALRUNTIME_ReleaseAsyncHandle")
 	procCancelAsyncOperation = newProc("MSALRUNTIME_CancelAsyncOperation")

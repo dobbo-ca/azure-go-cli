@@ -118,3 +118,48 @@ func TestConvert_AbsolutePath(t *testing.T) {
 		t.Errorf("absolute-path output should not contain bare `command: az`\noutput:\n%s", got)
 	}
 }
+
+func TestConvert_NonUserKubeloginModes_Unchanged(t *testing.T) {
+	base := string(loadFixture(t, "kubelogin_exec_input.yaml"))
+	for _, login := range []string{
+		"- --login\n      - spn",
+		"- -l\n      - msi",
+		"- --login=workloadidentity",
+		"- --login\n      - azurepipelines",
+		"- -lspn",
+		"- --login\n      - devicecode\n      - --login\n      - spn", // pflag: last wins
+	} {
+		in := []byte(strings.Replace(base, "- --login\n      - azurecli", login, 1))
+		if string(in) == base {
+			t.Fatalf("fixture substitution failed for %q", login)
+		}
+		got, changed, err := Convert(in, ConvertOptions{})
+		if err != nil {
+			t.Fatalf("Convert(%q): %v", login, err)
+		}
+		if changed || string(got) != string(in) {
+			t.Errorf("%q: changed=%v, want the entry left unchanged", login, changed)
+		}
+	}
+}
+
+func TestLoginMode(t *testing.T) {
+	args := func(a ...interface{}) map[string]interface{} { return map[string]interface{}{"args": a} }
+	for _, tc := range []struct {
+		exec map[string]interface{}
+		want string
+	}{
+		{args("get-token"), ""},
+		{args("get-token", "-l", "azurecli"), "azurecli"},
+		{args("get-token", "-l=msi"), "msi"},
+		{args("get-token", "--server-id", "x"), ""},
+		{map[string]interface{}{
+			"args": []interface{}{"get-token"},
+			"env":  []interface{}{map[string]interface{}{"name": "AAD_LOGIN_METHOD", "value": "workloadidentity"}},
+		}, "workloadidentity"},
+	} {
+		if got := loginMode(tc.exec); got != tc.want {
+			t.Errorf("loginMode(%v) = %q, want %q", tc.exec, got, tc.want)
+		}
+	}
+}

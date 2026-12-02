@@ -57,9 +57,9 @@ func RenderExecCredential(token azcore.AccessToken, apiVersion string, w io.Writ
 type GetTokenOptions struct {
 	ServerID string
 	TenantID string
-	// ClientID is accepted for symmetry with the --client-id flag surface
-	// (see Task 9). The credential chain consumes AZURE_CLIENT_ID from the
-	// environment rather than this field directly.
+	// ClientID is accepted for symmetry with kubelogin's --client-id flag
+	// and is not used: tokens are always minted for the signed-in az login
+	// user through the Azure CLI's own client ID.
 	ClientID string
 
 	// CredentialFactory returns the TokenCredential used to mint the access

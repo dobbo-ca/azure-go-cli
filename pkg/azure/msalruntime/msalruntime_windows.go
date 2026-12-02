@@ -230,6 +230,23 @@ func (ap *authParams) setPair(key, value string) error {
 	return toError(errorHandle(r))
 }
 
+// setExtras sets the decoded claims, if any, and the additional parameters,
+// as MSAL Python's broker.py does with set_decoded_claims and
+// set_additional_parameter.
+func (ap *authParams) setExtras(claims string, extra map[string]string) error {
+	if claims != "" {
+		if err := ap.setString(procSetDecodedClaims, claims); err != nil {
+			return err
+		}
+	}
+	for k, v := range extra {
+		if err := ap.setPair(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (ap *authParams) release() { discard(release(procReleaseAuthParameters, uintptr(ap.h))) }
 
 // --- parent window --------------------------------------------------------
@@ -277,9 +294,9 @@ func resolveParentWindow(hwnd uintptr) (uintptr, func()) {
 
 // SignInInteractively signs a user in through the broker's UI and returns the
 // resulting token. parentHWND may be 0, in which case the console (or
-// desktop) window is used. loginHint preselects an account; extra is sent
-// as in AcquireTokenSilently.
-func SignInInteractively(ctx context.Context, authority, clientID string, scopes []string, parentHWND uintptr, loginHint string, extra map[string]string) (*AuthResult, error) {
+// desktop) window is used. loginHint preselects an account; claims and extra
+// are sent as in AcquireTokenSilently.
+func SignInInteractively(ctx context.Context, authority, clientID string, scopes []string, parentHWND uintptr, loginHint, claims string, extra map[string]string) (*AuthResult, error) {
 	if err := Startup(); err != nil {
 		return nil, err
 	}
@@ -291,10 +308,8 @@ func SignInInteractively(ctx context.Context, authority, clientID string, scopes
 	if err := ap.setString(procSetRedirectUri, defaultRedirectURI); err != nil {
 		return nil, err
 	}
-	for k, v := range extra {
-		if err := ap.setPair(k, v); err != nil {
-			return nil, err
-		}
+	if err := ap.setExtras(claims, extra); err != nil {
+		return nil, err
 	}
 
 	correlationID, err := utf16Ptr(uuid.NewString())
@@ -328,9 +343,10 @@ func SignInInteractively(ctx context.Context, authority, clientID string, scopes
 
 // AcquireTokenSilently gets a token for an account already known to the
 // broker, without any UI. On a StatusInteractionRequired error the caller
-// should fall back to SignInInteractively. extra goes out as additional
-// request parameters, e.g. token_type=ssh-cert.
-func AcquireTokenSilently(ctx context.Context, account *Account, authority, clientID string, scopes []string, extra map[string]string) (*AuthResult, error) {
+// should fall back to SignInInteractively. claims, if set, is the decoded
+// claims JSON (a claims challenge, client capabilities); extra goes out as
+// additional request parameters, e.g. token_type=ssh-cert.
+func AcquireTokenSilently(ctx context.Context, account *Account, authority, clientID string, scopes []string, claims string, extra map[string]string) (*AuthResult, error) {
 	if err := Startup(); err != nil {
 		return nil, err
 	}
@@ -342,10 +358,8 @@ func AcquireTokenSilently(ctx context.Context, account *Account, authority, clie
 		return nil, err
 	}
 	defer ap.release()
-	for k, v := range extra {
-		if err := ap.setPair(k, v); err != nil {
-			return nil, err
-		}
+	if err := ap.setExtras(claims, extra); err != nil {
+		return nil, err
 	}
 
 	correlationID, err := utf16Ptr(uuid.NewString())

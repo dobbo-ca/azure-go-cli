@@ -109,7 +109,7 @@ Then try again. The SSH certificate request requires access to your cached Azure
 	// The client ID for Azure CLI is a well-known constant
 	azureCliClientID := "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
 
-	client, err := public.New(azureCliClientID,
+	client, err := azure.NewPublicClient(azureCliClientID,
 		public.WithAuthority("https://login.microsoftonline.com/common"),
 		public.WithCache(&fileCache{path: cacheFile}))
 	if err != nil {
@@ -503,6 +503,14 @@ func requestSSHCertViaTokenEndpoint(ctx context.Context, cacheFile string, accou
 	formData.Set("token_type", "ssh-cert")
 	formData.Set("req_cnf", certReq.ReqCnf) // JWK as JSON string
 	formData.Set("key_id", certReq.KeyID)
+	// Like MSAL Python: the CP1 capability as claims, and azure-cli's
+	// agentic session as client_session.
+	if claims := azure.CapabilityClaims(); claims != "" {
+		formData.Set("claims", claims)
+	}
+	if sid := azure.AgenticSessionID(); sid != "" {
+		formData.Set("client_session", sid)
+	}
 
 	logger.Debug("Token endpoint: %s", tokenEndpoint)
 	logger.Debug("Form data keys: %v", formData.Encode()[:min(200, len(formData.Encode()))])

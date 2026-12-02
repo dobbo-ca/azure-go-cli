@@ -75,7 +75,7 @@ func NewBrokerCredential(tenantID string, interactive bool) (*BrokerCredential, 
 		return nil, err
 	}
 	return &BrokerCredential{
-		authority:   "https://login.microsoftonline.com/" + tenantID,
+		authority:   brokerAuthorityPrefix + tenantID,
 		interactive: interactive,
 		accountID:   BrokerAccountID(),
 	}, nil
@@ -85,7 +85,7 @@ func NewBrokerCredential(tenantID string, interactive bool) (*BrokerCredential, 
 // record. Discovery calls this on the base credential; the broker account ID
 // it establishes is what every later silent acquisition keys off.
 func (b *BrokerCredential) Authenticate(ctx context.Context) (azidentity.AuthenticationRecord, error) {
-	res, err := b.token(ctx, []string{"https://management.azure.com/.default"})
+	res, err := b.token(ctx, b.authority, []string{"https://management.azure.com/.default"}, "")
 	if err != nil {
 		return azidentity.AuthenticationRecord{}, err
 	}
@@ -97,41 +97,63 @@ func (b *BrokerCredential) Authenticate(ctx context.Context) (azidentity.Authent
 	}, nil
 }
 
-// GetToken implements azcore.TokenCredential.
+// GetToken implements azcore.TokenCredential. opts.Claims (a CAE claims
+// challenge) goes to the broker as decoded claims, and opts.TenantID
+// overrides the tenant.
 func (b *BrokerCredential) GetToken(ctx context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	scopes := opts.Scopes
 	if len(scopes) == 0 {
 		scopes = []string{"https://management.azure.com/.default"}
 	}
-	res, err := b.token(ctx, scopes)
+	authority := b.authority
+	if opts.TenantID != "" {
+		authority = brokerAuthorityPrefix + opts.TenantID
+	}
+	res, err := b.token(ctx, authority, scopes, opts.Claims)
 	if err != nil {
 		return azcore.AccessToken{}, err
 	}
 	return azcore.AccessToken{Token: res.AccessToken, ExpiresOn: res.ExpiresOn}, nil
 }
 
-func (b *BrokerCredential) token(ctx context.Context, scopes []string) (*msalruntime.AuthResult, error) {
+const brokerAuthorityPrefix = "https://login.microsoftonline.com/"
+
+func (b *BrokerCredential) token(ctx context.Context, authority string, scopes []string, challenge string) (*msalruntime.AuthResult, error) {
 	if b.accountID != "" {
-		res, err := b.silent(ctx, scopes, nil)
+		// Like azure-cli's UserCredential, a silent request carries the
+		// agentic session, if any.
+		claims, err := brokerClaims(challenge, true)
+		if err != nil {
+			return nil, err
+		}
+		res, err := b.silent(ctx, authority, scopes, claims, withAgenticSession(nil))
 		if err == nil {
 			return res, nil
 		}
+		tenantID := strings.TrimPrefix(authority, brokerAuthorityPrefix)
 		if !interactionRequired(err) {
-			return nil, err
+			if b.interactive {
+				return nil, err
+			}
+			return nil, loginRequired(err, tenantID, scopes, challenge)
 		}
 		if !b.interactive {
-			return nil, &LoginRequiredError{TenantID: strings.TrimPrefix(b.authority, "https://login.microsoftonline.com/"), Err: err}
+			return nil, &LoginRequiredError{TenantID: tenantID, Scopes: scopes, Claims: challenge, Err: err}
 		}
-		logger.Debug("Broker requires interaction for %s: %v", b.authority, err)
+		logger.Debug("Broker requires interaction for %s: %v", authority, err)
 	} else if !b.interactive {
 		return nil, fmt.Errorf("no broker account for silent token acquisition. Please run 'az login'")
 	}
 
-	return b.interactiveSignIn(ctx, scopes, "", nil)
+	claims, err := brokerClaims(challenge, false)
+	if err != nil {
+		return nil, err
+	}
+	return b.interactiveSignIn(ctx, authority, scopes, "", claims, nil)
 }
 
-func (b *BrokerCredential) interactiveSignIn(ctx context.Context, scopes []string, loginHint string, extra map[string]string) (*msalruntime.AuthResult, error) {
-	res, err := msalruntime.SignInInteractively(ctx, b.authority, brokerClientID, scopes, 0, loginHint, extra)
+func (b *BrokerCredential) interactiveSignIn(ctx context.Context, authority string, scopes []string, loginHint, claims string, extra map[string]string) (*msalruntime.AuthResult, error) {
+	res, err := msalruntime.SignInInteractively(ctx, authority, brokerClientID, scopes, 0, loginHint, claims, extra)
 	if err != nil {
 		return nil, err
 	}
@@ -142,13 +164,13 @@ func (b *BrokerCredential) interactiveSignIn(ctx context.Context, scopes []strin
 	return res, nil
 }
 
-func (b *BrokerCredential) silent(ctx context.Context, scopes []string, extra map[string]string) (*msalruntime.AuthResult, error) {
+func (b *BrokerCredential) silent(ctx context.Context, authority string, scopes []string, claims string, extra map[string]string) (*msalruntime.AuthResult, error) {
 	account, err := msalruntime.ReadAccountByID(ctx, b.accountID)
 	if err != nil {
 		return nil, err
 	}
 	defer account.Close()
-	return msalruntime.AcquireTokenSilently(ctx, account, b.authority, brokerClientID, scopes, extra)
+	return msalruntime.AcquireTokenSilently(ctx, account, authority, brokerClientID, scopes, claims, extra)
 }
 
 // SSHCertificate gets an Entra ID SSH certificate for the key in reqCnf
@@ -159,16 +181,24 @@ func (b *BrokerCredential) SSHCertificate(ctx context.Context, scope, reqCnf, ke
 		return "", fmt.Errorf("no broker account for silent token acquisition. Please run 'az login'")
 	}
 	scopes := []string{scope}
-	extra := map[string]string{
+	extra := withAgenticSession(map[string]string{
 		"token_type": "ssh-cert",
 		"req_cnf":    reqCnf,
 		"key_id":     keyID,
+	})
+	claims, err := brokerClaims("", true)
+	if err != nil {
+		return "", err
 	}
-	res, err := b.silent(ctx, scopes, extra)
+	res, err := b.silent(ctx, b.authority, scopes, claims, extra)
 	if err != nil && interactionRequired(err) {
 		logger.Warning("Interactively acquiring token for scope '%s'. Continue the login in the sign-in window.", scope)
 		// Preselect the signed-in user, as azure-cli does with login_hint.
-		res, err = b.interactiveSignIn(ctx, scopes, config.DefaultUserName(), extra)
+		// Python sends the capabilities but not the agentic claim here.
+		if claims, err = brokerClaims("", false); err != nil {
+			return "", err
+		}
+		res, err = b.interactiveSignIn(ctx, b.authority, scopes, config.DefaultUserName(), claims, extra)
 	}
 	if err != nil {
 		return "", err
