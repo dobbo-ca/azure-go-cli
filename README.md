@@ -131,7 +131,7 @@ az account show
 
 ```bash
 export AZ_SESSION=customer-a
-az login   # uses ~/.azure/azureProfile-customer-a.json and its own token cache
+az login   # uses ~/.azure/azureProfile-go-customer-a.json and its own token cache
 ```
 
 See [Parallel sign-ins with AZ_SESSION](docs/user-guide.md#parallel-sign-ins-with-az_session) in the user guide.

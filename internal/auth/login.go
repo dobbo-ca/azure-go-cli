@@ -35,13 +35,8 @@ func Login(ctx context.Context, forceTenantSelection bool, subscriptionFilter, t
 
 	// Clear any existing profile to ensure fresh login
 	// This prevents old subscription data from persisting if the new login fails.
-	// In azure-cli mode, keep msal_token_cache.json - it's the Python Azure
-	// CLI's own cache, which we're about to borrow tokens from, not clear.
-	deleteProfile := config.Delete
-	if useAzureCLI {
-		deleteProfile = config.DeleteKeepAzureCLICache
-	}
-	if err := deleteProfile(); err != nil {
+	// It removes only this CLI's own files, never the Python Azure CLI's.
+	if err := config.Delete(); err != nil {
 		// Ignore errors if profile doesn't exist
 		_ = err
 	}

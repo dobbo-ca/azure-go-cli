@@ -125,6 +125,7 @@ func TestScopeSignedInRows(t *testing.T) {
 
 func TestScopeDoesNotWriteProfile(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AZURE_CONFIG_DIR", "")
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	if err := config.Save(twoTenantProfile()); err != nil {
 		t.Fatal(err)

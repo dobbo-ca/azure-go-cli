@@ -7,6 +7,7 @@ Each section links to a design document in [`docs/design/`](design/) that explai
 ## Contents
 
 - Sign-in and sessions
+  - [Config directory and files](#config-directory-and-files)
   - [Parallel sign-ins with AZ_SESSION](#parallel-sign-ins-with-az_session)
   - [Tenant-first login](#tenant-first-login)
   - [Reusing the Python CLI sign-in (--use-azure-cli)](#reusing-the-python-cli-sign-in---use-azure-cli)
@@ -24,16 +25,30 @@ Each section links to a design document in [`docs/design/`](design/) that explai
   - [Terraform-compatible az version](#terraform-compatible-az-version)
 
 
+## Config directory and files
+
+This CLI keeps its state in the config directory: `$AZURE_CONFIG_DIR` if set, else `~/.azure`, the same directory the Python CLI uses. For sign-in state it uses its own file names there, so it never writes or deletes the Python CLI's profile or token caches:
+
+| This CLI | Python CLI (never touched) |
+|----------|----------------------------|
+| `azureProfile-go.json` | `azureProfile.json` |
+| `msal_token_cache-go.json` | `msal_token_cache.json` / `.bin`, `msal_http_cache.bin` |
+| | `service_principal_entries.json` / `.bin` |
+
+Older versions of this CLI wrote `azureProfile.json` and `msal_token_cache.json`. On first run, if `azureProfile-go.json` is missing and `azureProfile.json` holds a profile written by this CLI (it has `authenticationRecord` or `authMode`), it is copied to `azureProfile-go.json`, and in the default sign-in mode `msal_token_cache.json` is copied to `msal_token_cache-go.json`. The originals are left as they are, and an `azureProfile-go.migrated` marker stops the copy from running again after `az logout`. A Python-written profile (one with `installationId`) is not copied; sign in again with `az login`.
+
+The devops commands are the exception: like the Python azure-devops extension, they share `azuredevops/` in the config directory (or `$AZURE_DEVOPS_EXT_CONFIG_DIR`).
+
 ## Parallel sign-ins with AZ_SESSION
 
 Set `AZ_SESSION=<name>` to give a terminal its own profile and token cache, so several terminals can stay signed in to different tenants or accounts, each with its own default subscription.
 
-**Difference from the Python CLI:** Python has no `AZ_SESSION`; the nearest equivalent is `AZURE_CONFIG_DIR`, which moves the whole config directory. `AZ_SESSION` isolates only the profile and token cache inside the shared `~/.azure`, and `az aks bastion` carries it into the kubeconfig it writes.
+**Difference from the Python CLI:** Python has no `AZ_SESSION`; the nearest equivalent is `AZURE_CONFIG_DIR`, which moves the whole config directory. `AZ_SESSION` isolates only this CLI's profile and token cache inside the config directory, and `az aks bastion` carries it into the kubeconfig it writes.
 
 ```bash
 # Terminal 1
 export AZ_SESSION=customer-a
-az login                 # (default sign-in mode) ~/.azure/azureProfile-customer-a.json, ~/.azure/msal_token_cache-customer-a.json
+az login                 # (default sign-in mode) ~/.azure/azureProfile-go-customer-a.json, ~/.azure/msal_token_cache-go-customer-a.json
 az pim activate resource --role Contributor --scope "Acme Corp/Acme Production" \
   --ticket Jira:TEC-1234 --justification "Investigating INC-9999" --duration 60 \
   --set-subscription
@@ -45,18 +60,18 @@ az login                 # separate profile, token cache and default subscriptio
 az account show
 
 # Sign out of one session only
-az logout                # removes this session's profile and token cache (plus the shared msal_http_cache.bin); other sessions' tokens are untouched
+az logout                # removes this session's profile and token cache; other sessions' tokens are untouched
 ```
 
 Notes:
 
-- Unset, the default `~/.azure/azureProfile.json` and `~/.azure/msal_token_cache.json` are used.
+- Unset, the default `azureProfile-go.json` and `msal_token_cache-go.json` are used.
 - Every credential-based command honors it, including `az pim`, `az aks get-token` and `az aks bastion`.
-- Token-cache isolation applies to the default sign-in. With `az login --use-azure-cli`, every session borrows the Python CLI's single shared login, so only the profile and default subscription are per-session. With the Windows WAM broker, tokens are held by WAM; the per-session profile records which broker account to use, and no `msal_token_cache-<session>.json` is written.
+- Token-cache isolation applies to the default sign-in. With `az login --use-azure-cli`, every session borrows the Python CLI's single shared login, so only the profile and default subscription are per-session. With the Windows WAM broker, tokens are held by WAM; the per-session profile records which broker account to use, and no `msal_token_cache-go-<session>.json` is written.
 - `az aks bastion` pins the active `AZ_SESSION` into the kubeconfig's exec env, so kubectl (including `--cmd` and, with `--kubeconfig <path>`, other shells) mints tokens from the right session. `az aks get-credentials` and `az aks convert-kubeconfig` do not pin it.
-- `az network bastion ssh --auth-type aad` uses the session's token cache if it exists, otherwise the shared one (the default session's or the Python CLI's tokens).
-- Outside the devops commands, this CLI ignores `AZURE_CONFIG_DIR`.
-- The session name is used as-is in file names (no validation).
+- `az network bastion ssh --auth-type aad` uses the session's own token cache, with no fallback to another session's.
+- `AZ_SESSION` and `AZURE_CONFIG_DIR` combine: the session files go in `$AZURE_CONFIG_DIR`.
+- The session name is only a file-name suffix; a name with `/` or `\` is rejected.
 - When testing kubeconfig-generating `az aks` commands locally, add `--absolute-path`.
 
 See also the PIM workflow in [pim.md](pim.md).
@@ -124,9 +139,9 @@ Notes and limitations:
 - The Python `az` must be installed and already signed in. Login does not sign it in for you.
 - It must be found on `PATH` ahead of this binary. If `az` resolves to this binary, login fails with an error telling you to put the Python CLI first (or run this build under another name).
 - The mode is saved in the profile (`authMode: azure-cli`), so later commands keep using it without the flag.
-- On macOS/Linux, `~/.azure/msal_token_cache.json` is the Python CLI's plaintext cache and is left untouched at login. A later plain `az login`, or `az logout`, here deletes it (unless `AZ_SESSION` is set, in which case only the per-session file is removed), which also signs the Python CLI out. On Windows, Python keeps an encrypted `msal_token_cache.bin` that this CLI neither reads nor deletes.
+- This CLI never writes or deletes the Python CLI's files, so `az login` and `az logout` here never sign the Python CLI out.
 - Each token request runs the Python CLI, so commands are slower than in the default mode.
-- `az network bastion ssh --auth-type aad` reads `~/.azure/msal_token_cache.json`, so it works only when the Python CLI's cache is plaintext (macOS/Linux default). It does not work on Windows with the default encrypted cache or WAM. When no cache is found, it asks you to sign in with the Python CLI.
+- `az network bastion ssh --auth-type aad` reads (never writes) the Python CLI's `msal_token_cache.json` in the config directory, so it works only when the Python CLI's cache is plaintext (macOS/Linux default). It does not work on Windows with the default encrypted cache or WAM. When no cache is found, it asks you to sign in with the Python CLI.
 
 Design: [docs/design/login-use-azure-cli.md](design/login-use-azure-cli.md)
 

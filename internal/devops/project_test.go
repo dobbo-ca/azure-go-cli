@@ -26,6 +26,7 @@ import (
 func projectTestClient(t *testing.T, org string) *ado.Client {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AZURE_CONFIG_DIR", "")
 	t.Setenv("AZURE_DEVOPS_EXT_CONFIG_DIR", t.TempDir())
 	t.Setenv("AZURE_DEVOPS_EXT_PAT", "test-pat")
 

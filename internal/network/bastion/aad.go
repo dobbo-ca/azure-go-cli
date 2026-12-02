@@ -68,29 +68,23 @@ func requestSSHCertWithToken(ctx context.Context, scope string, certReq *sshkeys
 	logger.Debug("Requesting SSH certificate using MSAL with claims")
 
 	// Try to use MSAL with cached credentials. In the default login mode this
-	// is our own MSAL cache (same file, same well-known client ID as Azure
-	// CLI); in azure-cli mode it's the Python Azure CLI's cache, since we
-	// never populate our own.
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to get home directory: %w", err)
-	}
-
-	azureDir := filepath.Join(homeDir, ".azure")
-	cacheFilename := "msal_token_cache.json"
+	// is our own MSAL cache (same well-known client ID as Azure CLI); in
+	// azure-cli mode it's the Python Azure CLI's cache, since we never
+	// populate our own. Both are only read here, never written.
 	azureCLIMode := azure.AuthMode() == azure.AuthModeAzureCLI
-	if !azureCLIMode {
-		// Prefer this session's own cache when it exists, but keep falling
-		// back to the shared file so an AZ_SESSION that never logged in
-		// through us still finds the Azure CLI-compatible cache.
-		if session := os.Getenv("AZ_SESSION"); session != "" {
-			sessionFilename := fmt.Sprintf("msal_token_cache-%s.json", session)
-			if _, err := os.Stat(filepath.Join(azureDir, sessionFilename)); err == nil {
-				cacheFilename = sessionFilename
-			}
+	var cacheFile string
+	if azureCLIMode {
+		dir, err := config.Dir()
+		if err != nil {
+			return "", err
+		}
+		cacheFile = filepath.Join(dir, "msal_token_cache.json")
+	} else {
+		var err error
+		if cacheFile, err = config.MSALCachePath(); err != nil {
+			return "", err
 		}
 	}
-	cacheFile := filepath.Join(azureDir, cacheFilename)
 
 	logger.Debug("Looking for MSAL cache at: %s", cacheFile)
 
@@ -566,17 +560,14 @@ func requestSSHCertViaTokenEndpoint(ctx context.Context, cacheFile string, accou
 	return "", fmt.Errorf("no SSH certificate found in token response")
 }
 
-// fileCache implements the MSAL cache.ExportReplace interface for file-based caching
+// fileCache is a read-only MSAL cache.ExportReplace: in azure-cli mode the
+// file is the Python Azure CLI's, which this CLI must never write.
 type fileCache struct {
 	path string
 }
 
 func (f *fileCache) Export(ctx context.Context, m cache.Marshaler, h cache.ExportHints) error {
-	data, err := m.Marshal()
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(f.path, data, 0600)
+	return nil
 }
 
 func (f *fileCache) Replace(ctx context.Context, u cache.Unmarshaler, h cache.ReplaceHints) error {

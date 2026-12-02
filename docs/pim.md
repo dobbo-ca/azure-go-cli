@@ -47,7 +47,7 @@ az pim activate resource --role Contributor --scope "Beta Inc/Beta Production" \
 
 `az pim` inherits `AZ_SESSION` automatically through the shared MSAL credential — there is no PIM-specific flag for session isolation. See the [`AZ_SESSION` section](user-guide.md#parallel-sign-ins-with-az_session) of the user guide for how the per-session profile and token cache files are named.
 
-`--set-subscription` is opt-in on `az pim activate resource`. When set, the activated subscription becomes the session's default by rewriting `~/.azure/azureProfile[-<session>].json` — so the next command in the same shell targets the customer environment without an extra `az account set`. Off by default to avoid surprising side-effects.
+`--set-subscription` is opt-in on `az pim activate resource`. When set, the activated subscription becomes the session's default by rewriting `azureProfile-go[-<session>].json` in the config directory — so the next command in the same shell targets the customer environment without an extra `az account set`. Off by default to avoid surprising side-effects.
 
 ## Scope resolution
 
