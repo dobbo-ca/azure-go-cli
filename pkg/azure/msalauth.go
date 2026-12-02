@@ -129,16 +129,19 @@ func (m *MSALInteractiveCredential) GetToken(ctx context.Context, opts policy.To
 		m.account = account
 	}
 
-	silentOpts := []public.AcquireSilentOption{public.WithSilentAccount(m.account)}
+	silentOpts := append([]public.AcquireSilentOption{public.WithSilentAccount(m.account)}, agenticSilentOpts()...)
 	if opts.Claims != "" {
 		silentOpts = append(silentOpts, public.WithClaims(opts.Claims))
 	}
+	// Python's hint names the client's authority tenant, "organizations".
+	tenantID := "organizations"
 	if opts.TenantID != "" {
+		tenantID = opts.TenantID
 		silentOpts = append(silentOpts, public.WithTenantID(opts.TenantID))
 	}
 	result, err := m.client.AcquireTokenSilent(ctx, scopes, silentOpts...)
 	if err != nil {
-		return azcore.AccessToken{}, loginRequired(err, opts.TenantID, scopes, opts.Claims)
+		return azcore.AccessToken{}, loginRequired(err, tenantID, scopes, opts.Claims)
 	}
 	return azcore.AccessToken{
 		Token:     result.AccessToken,

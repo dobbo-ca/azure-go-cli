@@ -49,14 +49,16 @@ func GetAccessToken(cmd *cobra.Command, resource string, scopes []string, subscr
 	var cred azcore.TokenCredential
 	var err error
 	if tenantID != "" {
-		cred, err = tenantCredential(tenantID)
+		if cred, err = tenantCredential(tenantID); err != nil {
+			return fmt.Errorf("failed to get credentials: %w", err)
+		}
 	} else {
+		// Its errors are Python's get_subscription messages, shown as is.
 		var sub config.Subscription
-		cred, sub, err = azure.GetCredentialForSubscription(subscriptionID)
+		if cred, sub, err = azure.GetCredentialForSubscription(subscriptionID); err != nil {
+			return err
+		}
 		subscriptionID, tenantID = sub.ID, sub.TenantID
-	}
-	if err != nil {
-		return fmt.Errorf("failed to get credentials: %w", err)
 	}
 
 	// Resolve scopes: --scope takes precedence, then --resource, then default ARM

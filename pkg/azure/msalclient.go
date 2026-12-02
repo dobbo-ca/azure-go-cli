@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/public"
+	"github.com/cdobbyn/azure-go-cli/pkg/azure/msalruntime"
 )
 
 // NewPublicClient creates an MSAL public client. Like the Python Azure CLI
@@ -31,22 +32,50 @@ func clientCapabilities() []string {
 	return []string{"CP1"}
 }
 
-// agenticSessionID returns COPILOT_AGENT_SESSION_ID, set by an agent
+// AgenticSessionID returns COPILOT_AGENT_SESSION_ID, set by an agent
 // orchestrator (e.g. Copilot, Azure MCP) that runs the CLI. See the Python
-// Azure CLI's auth/agentic_session.py.
-//
-// Only the WAM broker path sends it (as client_session plus the xms_cli_sid
-// claim, like Python's broker path). MSAL Go has no way to add the
-// client_session request parameter that Python's non-broker path sends, so
-// the agentic session is not supported there.
-func agenticSessionID() string {
+// Azure CLI's auth/agentic_session.py. The broker path sends it as
+// client_session plus the xms_cli_sid claim; the MSAL path as the
+// client_session token request parameter, with its own access token cache
+// partition (see agenticSilentOpts), like Python's two paths.
+func AgenticSessionID() string {
 	return os.Getenv("COPILOT_AGENT_SESSION_ID")
+}
+
+// agenticSilentOpts returns the AcquireTokenSilent options that carry an
+// active agentic session: MSAL Go's only hook for extra token request
+// parameters is an authentication scheme, whose key ID also partitions the
+// access token cache, as Python's client_session does through ext_cache_key.
+func agenticSilentOpts() []public.AcquireSilentOption {
+	sid := AgenticSessionID()
+	if sid == "" {
+		return nil
+	}
+	return []public.AcquireSilentOption{public.WithAuthenticationScheme(agenticScheme{sid: sid})}
+}
+
+// agenticScheme is a Bearer scheme that adds client_session to the request.
+type agenticScheme struct{ sid string }
+
+func (a agenticScheme) TokenRequestParams() map[string]string {
+	return map[string]string{"client_session": a.sid}
+}
+func (a agenticScheme) KeyID() string                             { return "agentic:" + a.sid }
+func (agenticScheme) FormatAccessToken(at string) (string, error) { return at, nil }
+func (agenticScheme) AccessTokenType() string                     { return "Bearer" }
+
+// CapabilityClaims returns the claims an MSAL request carries for the CP1
+// capability ("" when AZURE_IDENTITY_DISABLE_CP1 is set), for requests built
+// by hand rather than through MSAL.
+func CapabilityClaims() string {
+	c, _ := brokerClaims("", false)
+	return c
 }
 
 // withAgenticSession returns extra plus client_session when an agentic
 // session is active, as azure-cli's UserCredential adds to its request data.
 func withAgenticSession(extra map[string]string) map[string]string {
-	sid := agenticSessionID()
+	sid := AgenticSessionID()
 	if sid == "" {
 		return extra
 	}
@@ -90,7 +119,7 @@ func brokerClaims(challenge string, agentic bool) (string, error) {
 	if caps := clientCapabilities(); caps != nil {
 		add["xms_cc"] = map[string]any{"values": caps}
 	}
-	if sid := agenticSessionID(); agentic && sid != "" {
+	if sid := AgenticSessionID(); agentic && sid != "" {
 		add["xms_cli_sid"] = map[string]any{"values": []string{sid}}
 	}
 	if len(add) == 0 {
@@ -106,11 +135,17 @@ func brokerClaims(challenge string, agentic bool) (string, error) {
 // secret, which Python answers with a certificate hint instead).
 func loginRequired(err error, tenantID string, scopes []string, claims string) error {
 	var urlErr *url.Error
-	if errors.As(err, &urlErr) || hasAADErrorCode(err, 7000215) {
+	if errors.As(err, &urlErr) || hasAADErrorCode(err, 7000215) || errors.Is(err, msalruntime.ErrNotAvailable) {
 		return err
+	}
+	// MSAL Go's cache miss; Python's check_result answers it differently.
+	if err.Error() == "no token found" {
+		return errNoCachedToken
 	}
 	return &LoginRequiredError{TenantID: tenantID, Scopes: scopes, Claims: claims, Err: err}
 }
+
+var errNoCachedToken = errors.New("Can't find token from MSAL cache.\nTo re-authenticate, please run:\naz login")
 
 // LoginRequiredError is a silent token failure with the az login command
 // that fixes it. Like the Python Azure CLI, commands fail with the AAD reason
@@ -124,12 +159,17 @@ type LoginRequiredError struct {
 	Err      error
 }
 
-func (e *LoginRequiredError) Error() string {
-	reason := e.Err.Error()
+// Reason is the failure without the az login command, which is what
+// warnings print, as Python logs str(AuthenticationError).
+func (e *LoginRequiredError) Reason() string {
 	if desc := aadErrorDescription(e.Err); desc != "" {
-		reason = desc
+		return desc
 	}
-	return reason + "\nRun the command below to authenticate interactively; additional arguments may be added as needed:\n" + loginCommand(e.TenantID, e.Scopes, e.Claims)
+	return e.Err.Error()
+}
+
+func (e *LoginRequiredError) Error() string {
+	return e.Reason() + "\nRun the command below to authenticate interactively; additional arguments may be added as needed:\n" + loginCommand(e.TenantID, e.Scopes, e.Claims)
 }
 
 func (e *LoginRequiredError) Unwrap() error { return e.Err }

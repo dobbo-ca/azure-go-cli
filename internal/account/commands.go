@@ -52,6 +52,7 @@ func NewAccountCommand() *cobra.Command {
 		},
 	}
 
+	var tokenSubscription string
 	getAccessTokenCmd := &cobra.Command{
 		Use:   "get-access-token",
 		Short: "Get an access token for Azure resources",
@@ -67,19 +68,17 @@ func NewAccountCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			subscription, _ := cmd.Flags().GetString("subscription")
-			if name, _ := cmd.Flags().GetString("name"); name != "" {
-				subscription = name
-			}
 			tenant, _ := cmd.Flags().GetString("tenant")
-			return GetAccessToken(cmd, resource, scopes, subscription, tenant)
+			return GetAccessToken(cmd, resource, scopes, tokenSubscription, tenant)
 		},
 	}
 	getAccessTokenCmd.Flags().String("resource", "", "Azure resource endpoint in Microsoft Entra v1.0")
 	getAccessTokenCmd.Flags().String("resource-type", "", "Type of well-known resource: aad-graph, arm, batch, data-lake, media, ms-graph, oss-rdbms")
 	getAccessTokenCmd.Flags().StringArray("scope", nil, "Space-separated scopes in Microsoft Entra v2.0. Default to Azure Resource Manager")
-	getAccessTokenCmd.Flags().StringP("subscription", "s", "", "Name or ID of subscription")
-	getAccessTokenCmd.Flags().StringP("name", "n", "", "Name or ID of subscription (alias of --subscription)")
+	// --subscription, -s, --name and -n set one value, so the last one given
+	// wins, as with Python's shared argparse dest.
+	getAccessTokenCmd.Flags().StringVarP(&tokenSubscription, "subscription", "s", "", "Name or ID of subscription")
+	getAccessTokenCmd.Flags().StringVarP(&tokenSubscription, "name", "n", "", "Name or ID of subscription (alias of --subscription)")
 	getAccessTokenCmd.Flags().StringP("tenant", "t", "", "Tenant ID for which the token is acquired")
 
 	listLocationsCmd := &cobra.Command{

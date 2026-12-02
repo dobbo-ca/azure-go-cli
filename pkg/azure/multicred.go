@@ -53,7 +53,10 @@ func GetCredentialWithTenantSupport() (azcore.TokenCredential, error) {
 // CLI's Profile.get_subscription.
 func GetCredentialForSubscription(subscription string) (azcore.TokenCredential, config.Subscription, error) {
 	profile, err := config.Load()
-	if err != nil || len(profile.Subscriptions) == 0 {
+	if err != nil {
+		return nil, config.Subscription{}, err
+	}
+	if len(profile.Subscriptions) == 0 {
 		return nil, config.Subscription{}, fmt.Errorf("Please run 'az login' to setup account.")
 	}
 	sub, err := findSubscription(profile.Subscriptions, subscription)

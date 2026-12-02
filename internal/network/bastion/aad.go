@@ -503,6 +503,14 @@ func requestSSHCertViaTokenEndpoint(ctx context.Context, cacheFile string, accou
 	formData.Set("token_type", "ssh-cert")
 	formData.Set("req_cnf", certReq.ReqCnf) // JWK as JSON string
 	formData.Set("key_id", certReq.KeyID)
+	// Like MSAL Python: the CP1 capability as claims, and azure-cli's
+	// agentic session as client_session.
+	if claims := azure.CapabilityClaims(); claims != "" {
+		formData.Set("claims", claims)
+	}
+	if sid := azure.AgenticSessionID(); sid != "" {
+		formData.Set("client_session", sid)
+	}
 
 	logger.Debug("Token endpoint: %s", tokenEndpoint)
 	logger.Debug("Form data keys: %v", formData.Encode()[:min(200, len(formData.Encode()))])

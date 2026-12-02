@@ -90,7 +90,9 @@ func TenantCredential(tenantID string, authRecord azidentity.AuthenticationRecor
 		if err := checkAzureCLIOnPath(); err != nil {
 			return nil, err
 		}
-		return azidentity.NewAzureCLICredential(&azidentity.AzureCLICredentialOptions{TenantID: tenantID})
+		// Any tenant: a TokenRequestOptions.TenantID override (e.g. aks
+		// get-token --tenant-id) asks the Python Azure CLI for that tenant.
+		return azidentity.NewAzureCLICredential(&azidentity.AzureCLICredentialOptions{TenantID: tenantID, AdditionallyAllowedTenants: []string{"*"}})
 	case AuthModeBroker:
 		if cred, err := brokerCredential(tenantID, false); cred != nil || err != nil {
 			return cred, err

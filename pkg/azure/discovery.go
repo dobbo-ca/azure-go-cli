@@ -3,6 +3,7 @@ package azure
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -130,7 +131,7 @@ func DiscoverAllSubscriptionsWithAuth(ctx context.Context, baseCred azcore.Token
 					logger.Debug("Tenant '%s' needs interactive sign-in - will offer re-auth if selected", tenantDisplay)
 					mfaRequired = true
 				} else {
-					logger.Warning("Failed to list subscriptions for tenant '%s' (%s): %v", tenantDisplay, tenantID, err)
+					logger.Warning("Failed to list subscriptions for tenant '%s' (%s): %s", tenantDisplay, tenantID, failureReason(err))
 					logger.Info("You may not have sufficient permissions in this tenant")
 				}
 				break
@@ -227,6 +228,10 @@ func DiscoverAllSubscriptionsFromCache(ctx context.Context) ([]TenantInfo, error
 	baseCred, err := BaseCredential()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create credential: %w", err)
+	}
+	// Outside az login, never open the broker's sign-in window.
+	if b, ok := baseCred.(*BrokerCredential); ok {
+		b.interactive = false
 	}
 
 	// List ALL tenants
@@ -326,6 +331,16 @@ func DiscoverAllSubscriptionsFromCache(ctx context.Context) ([]TenantInfo, error
 }
 
 func needsInteractiveAuth(err error) bool { return NeedsInteractiveAuth(err) }
+
+// failureReason is err without the az login command a LoginRequiredError
+// carries: Python's discovery warnings print only the AAD reason.
+func failureReason(err error) string {
+	var loginErr *LoginRequiredError
+	if errors.As(err, &loginErr) {
+		return loginErr.Reason()
+	}
+	return err.Error()
+}
 
 // NeedsInteractiveAuth reports whether a silent token acquisition failed for a
 // reason that interactive sign-in can fix: an MFA challenge (AADSTS50076,

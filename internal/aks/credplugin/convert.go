@@ -107,11 +107,12 @@ func rewriteKubeloginExec(userMap map[string]interface{}, command string) bool {
 	if cmd, _ := exec["command"].(string); cmd != "kubelogin" {
 		return false
 	}
-	// Service principal, managed identity and workload identity entries
-	// authenticate as something other than the az login user; rewriting them
-	// to `az aks get-token` would silently switch identity.
-	switch loginMode(exec["args"]) {
-	case "spn", "msi", "workloadidentity":
+	// Only modes that sign in as the az login user are rewritten. Others
+	// (spn, msi, workloadidentity, azurepipelines, ropc, ...) authenticate as
+	// another identity; rewriting them would silently switch identity.
+	switch loginMode(exec) {
+	case "", "devicecode", "interactive", "azurecli":
+	default:
 		return false
 	}
 	serverID, tenantID, clientID := extractIDsFromArgs(exec["args"])
@@ -142,22 +143,38 @@ func extractIDsFromArgs(argsAny interface{}) (serverID, tenantID, clientID strin
 	return
 }
 
-// loginMode returns kubelogin's --login (-l) value from an args list, or "".
-func loginMode(argsAny interface{}) string {
-	args, _ := argsAny.([]interface{})
+// loginMode returns kubelogin's login mode for an exec entry: the last
+// --login/-l arg (pflag forms: "--login x", "--login=x", "-l x", "-l=x",
+// "-lx"), else the AAD_LOGIN_METHOD env entry, else "" (devicecode).
+func loginMode(exec map[string]interface{}) string {
+	mode := ""
+	args, _ := exec["args"].([]interface{})
 	for i, a := range args {
 		flag, _ := a.(string)
-		for _, name := range []string{"--login", "-l"} {
-			if v, ok := strings.CutPrefix(flag, name+"="); ok {
-				return v
-			}
-			if flag == name && i+1 < len(args) {
-				v, _ := args[i+1].(string)
-				return v
-			}
+		next := ""
+		if i+1 < len(args) {
+			next, _ = args[i+1].(string)
+		}
+		switch {
+		case flag == "--login" || flag == "-l":
+			mode = next
+		case strings.HasPrefix(flag, "--login="):
+			mode = strings.TrimPrefix(flag, "--login=")
+		case strings.HasPrefix(flag, "-l") && !strings.HasPrefix(flag, "--"):
+			mode = strings.TrimPrefix(strings.TrimPrefix(flag, "-l"), "=")
 		}
 	}
-	return ""
+	if mode != "" {
+		return mode
+	}
+	env, _ := exec["env"].([]interface{})
+	for _, e := range env {
+		kv, _ := e.(map[string]interface{})
+		if name, _ := kv["name"].(string); name == "AAD_LOGIN_METHOD" {
+			mode, _ = kv["value"].(string)
+		}
+	}
+	return mode
 }
 
 // buildExecEntry constructs the standard exec entry pointing at this binary.

@@ -31,8 +31,8 @@ func TestLoginRequired_NetworkErrorPassesThrough(t *testing.T) {
 	if errors.As(loginRequired(netErr, "t", nil, ""), &loginErr) {
 		t.Error("a network error got the az login hint")
 	}
-	if !errors.As(loginRequired(errors.New("no token found"), "t", nil, ""), &loginErr) {
-		t.Error("a cache miss did not get the az login hint")
+	if !errors.As(loginRequired(errors.New("AADSTS50076: MFA"), "t", nil, ""), &loginErr) {
+		t.Error("an AAD error did not get the az login hint")
 	}
 }
 
@@ -166,5 +166,87 @@ func TestFindSubscription(t *testing.T) {
 	}
 	if _, err := findSubscription(subs[:1], ""); err == nil || !strings.Contains(err.Error(), "az account set") {
 		t.Errorf("no default: got %v", err)
+	}
+}
+
+// In az login, Authenticate sets the account before any profile exists;
+// GetToken must use it (not the profile) and carry claims and a tenant.
+func TestMSALInteractiveCredential_AuthenticatedAccountClaimsTenant(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // no profile on disk
+	t.Setenv("AZ_SESSION", "")
+	const other = "11111111-2222-3333-4444-555555555555"
+	var reqs []tokenRequest
+	client, err := public.New("04b07795-8ddb-461a-bbee-02f9e1bf7b46",
+		public.WithAuthority("https://login.microsoftonline.com/organizations"),
+		public.WithCache(&memCache{data: []byte(seedCache)}),
+		public.WithHTTPClient(fakeAAD{body: revokedGrantBody, reqs: &reqs}),
+		public.WithInstanceDiscovery(false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := client.Accounts(context.Background())
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("accounts: %v %v", accounts, err)
+	}
+	cred := &MSALInteractiveCredential{client: client, account: accounts[0], scopes: []string{"https://management.azure.com/.default"}}
+	_, err = cred.GetToken(context.Background(), policy.TokenRequestOptions{Claims: `{"access_token":{"nbf":{"essential":true}}}`, TenantID: other})
+	if len(reqs) != 1 {
+		t.Fatalf("want 1 token request, got %d (err %v)", len(reqs), err)
+	}
+	if reqs[0].tenant != other || !strings.Contains(reqs[0].form.Get("claims"), `"nbf"`) {
+		t.Errorf("request to %q with claims %q", reqs[0].tenant, reqs[0].form.Get("claims"))
+	}
+
+	// Without a tenant, the hint names the authority tenant, like Python.
+	_, err = cred.GetToken(context.Background(), policy.TokenRequestOptions{})
+	if err == nil || !strings.Contains(err.Error(), `az login --tenant "organizations"`) {
+		t.Errorf("hint: %v", err)
+	}
+}
+
+// The MSAL path sends an agentic session as client_session.
+func TestMSALSilentCredential_AgenticSession(t *testing.T) {
+	t.Setenv("COPILOT_AGENT_SESSION_ID", "sid-1")
+	var reqs []tokenRequest
+	_, _ = silentCred(t, revokedGrantBody, &reqs).GetToken(context.Background(), policy.TokenRequestOptions{})
+	if len(reqs) != 1 || reqs[0].form.Get("client_session") != "sid-1" {
+		t.Errorf("want client_session=sid-1, got %v", reqs)
+	}
+	t.Setenv("COPILOT_AGENT_SESSION_ID", "")
+	reqs = nil
+	_, _ = silentCred(t, revokedGrantBody, &reqs).GetToken(context.Background(), policy.TokenRequestOptions{})
+	if len(reqs) != 1 || reqs[0].form.Has("client_session") {
+		t.Errorf("no session: got %v", reqs)
+	}
+}
+
+func TestLoginRequired_CacheMiss(t *testing.T) {
+	err := loginRequired(errors.New("no token found"), "t", []string{"s"}, "")
+	if err.Error() != "Can't find token from MSAL cache.\nTo re-authenticate, please run:\naz login" {
+		t.Errorf("got %q", err)
+	}
+}
+
+func TestGetCredentialForSubscription(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AZ_SESSION", "")
+	if err := config.Save(&config.Profile{AuthMode: AuthModeAzureCLI, Subscriptions: []config.Subscription{
+		{ID: "sub-1", Name: "One", TenantID: "t1", IsDefault: true},
+		{ID: "SUB-2", Name: "Two", TenantID: "t2"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// azure-cli mode needs a Python az on PATH; only the lookup matters here.
+	_, sub, _ := GetCredentialForSubscription("two")
+	if sub.ID != "SUB-2" || sub.TenantID != "t2" {
+		t.Errorf("by name: got %+v", sub)
+	}
+	_, sub, _ = GetCredentialForSubscription("")
+	if sub.TenantID != "t1" {
+		t.Errorf("default: got %+v", sub)
+	}
+	if _, _, err := GetCredentialForSubscription("nope"); err == nil || !strings.HasPrefix(err.Error(), "Subscription 'nope' not found") {
+		t.Errorf("not found: got %v", err)
 	}
 }

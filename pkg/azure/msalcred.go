@@ -76,7 +76,7 @@ func (m *MSALSilentCredential) GetToken(ctx context.Context, opts policy.TokenRe
 	// A claims challenge (CAE) is answered by redeeming the refresh token with
 	// those claims; a tenant override (e.g. aks get-token --tenant-id) targets
 	// that tenant with the same account.
-	silentOpts := []public.AcquireSilentOption{public.WithSilentAccount(m.account)}
+	silentOpts := append([]public.AcquireSilentOption{public.WithSilentAccount(m.account)}, agenticSilentOpts()...)
 	if opts.Claims != "" {
 		silentOpts = append(silentOpts, public.WithClaims(opts.Claims))
 	}

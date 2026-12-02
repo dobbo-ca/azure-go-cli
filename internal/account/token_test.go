@@ -87,3 +87,22 @@ func TestScopeArgs(t *testing.T) {
 		t.Errorf("positional without --scope: got %v", err)
 	}
 }
+
+func TestSubscriptionAliasLastWins(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"-n", "B", "-s", "A"}, "A"},
+		{[]string{"--subscription", "A", "--name", "B"}, "B"},
+	} {
+		var sub string
+		c := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return nil }}
+		c.Flags().StringVarP(&sub, "subscription", "s", "", "")
+		c.Flags().StringVarP(&sub, "name", "n", "", "")
+		c.SetArgs(tc.argv)
+		if err := c.Execute(); err != nil || sub != tc.want {
+			t.Errorf("%v: got %q, %v; want %q", tc.argv, sub, err, tc.want)
+		}
+	}
+}

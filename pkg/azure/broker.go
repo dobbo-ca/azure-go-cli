@@ -130,11 +130,15 @@ func (b *BrokerCredential) token(ctx context.Context, authority string, scopes [
 		if err == nil {
 			return res, nil
 		}
+		tenantID := strings.TrimPrefix(authority, brokerAuthorityPrefix)
 		if !interactionRequired(err) {
-			return nil, err
+			if b.interactive {
+				return nil, err
+			}
+			return nil, loginRequired(err, tenantID, scopes, challenge)
 		}
 		if !b.interactive {
-			return nil, &LoginRequiredError{TenantID: strings.TrimPrefix(authority, brokerAuthorityPrefix), Scopes: scopes, Claims: challenge, Err: err}
+			return nil, &LoginRequiredError{TenantID: tenantID, Scopes: scopes, Claims: challenge, Err: err}
 		}
 		logger.Debug("Broker requires interaction for %s: %v", authority, err)
 	} else if !b.interactive {
