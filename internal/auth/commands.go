@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"github.com/spf13/cobra"
@@ -37,12 +39,17 @@ func NewLoginCommand() *cobra.Command {
 			defer useConsole()()
 
 			var o LoginOptions
+			var err error
 			o.ForceTenantSelection, _ = cmd.Flags().GetBool("tenant-selection")
 			o.Subscription, _ = cmd.Flags().GetString("subscription")
 			o.Tenant, _ = cmd.Flags().GetString("tenant")
 			o.UseAzureCLI, _ = cmd.Flags().GetBool("use-azure-cli")
 			o.UseDeviceCode, _ = cmd.Flags().GetBool("use-device-code")
-			o.Scopes, _ = cmd.Flags().GetStringSlice("scope")
+			scopes, _ := cmd.Flags().GetStringSlice("scope")
+			o.Scopes, err = scopesWithArgs(scopes, cmd.Flags().Changed("scope"), args)
+			if err != nil {
+				return err
+			}
 			o.ClaimsChallenge, _ = cmd.Flags().GetString("claims-challenge")
 			o.SkipSubscriptionDiscovery, _ = cmd.Flags().GetBool("skip-subscription-discovery")
 			o.AllowNoSubscriptions, _ = cmd.Flags().GetBool("allow-no-subscriptions")
@@ -62,8 +69,8 @@ func NewLoginCommand() *cobra.Command {
 	// global one and defines its own with -s.
 	cmd.Flags().StringP("subscription", "s", "", "Subscription ID or name (case-insensitive) to set as the default. With --skip-subscription-discovery, only this subscription is retrieved (must be a subscription ID)")
 	cmd.Flags().Bool("skip-subscription-discovery", false, "Skip the subscription discovery process during login (alias --skip-sub). Requires --tenant. Use with --subscription to fetch a single subscription without listing all")
-	cmd.Flags().Bool("allow-no-subscriptions", false, "Support accessing tenants without subscriptions. It's useful to run tenant-level commands, such as 'az ad'")
-	cmd.Flags().StringSlice("scope", nil, "Used in the /authorize request. It can cover only one static resource")
+	cmd.Flags().Bool("allow-no-subscriptions", false, "Support accessing tenants without subscriptions. It's useful to run commands that need only a tenant")
+	cmd.Flags().StringSlice("scope", nil, "Used in the /authorize request. It can cover only one static resource. Takes several values, space- or comma-separated")
 	cmd.Flags().String("claims-challenge", "", "Base64-encoded claims challenge requested by a resource API in the WWW-Authenticate header")
 	cmd.Flags().Bool("use-azure-cli", false, "Borrow tokens from the Python Azure CLI (az) instead of signing in directly - satisfies device-based Conditional Access via its WAM broker on Windows")
 	cmd.Flags().String("broker", "", "Windows WAM broker use: auto (WAM, browser retry if it fails), always (WAM only, no browser fallback), never (browser only). Default: auto, or never if "+brokerEnvVar+"=false or [core] enable_broker_on_windows=false in the config file")
@@ -80,6 +87,19 @@ func NewLoginCommand() *cobra.Command {
 	})
 
 	return cmd
+}
+
+// scopesWithArgs adds the positional arguments to the --scope values: Python's
+// --scope takes several space-separated values (nargs='+'), and login has no
+// positional arguments of its own.
+func scopesWithArgs(scopes []string, scopeSet bool, args []string) ([]string, error) {
+	if len(args) == 0 {
+		return scopes, nil
+	}
+	if !scopeSet {
+		return nil, fmt.Errorf("unrecognized arguments: %s", strings.Join(args, " "))
+	}
+	return append(scopes, args...), nil
 }
 
 func NewLogoutCommand() *cobra.Command {

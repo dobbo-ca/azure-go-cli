@@ -13,7 +13,7 @@ After sign-in, `az login` must choose one default subscription out of every tena
 |---|---|---|
 | Picker | One flat numbered table of subscriptions and tenants, shown when stdin and stdout are terminals; with `--subscription` or `--skip-subscription-discovery` only when more than one subscription matches (`profile/_subscription_selector.py`, `profile/custom.py`) | Flat picker for 10 or fewer subscriptions; tenant picker, then subscription picker, above that or with `--tenant-selection`. Same terminal and filter rules |
 | `--tenant-selection` | Does not exist | Forces the two-step picker |
-| Tenants needing interaction | Skipped with a warning to run `az login --tenant TENANT_ID` (`azure-cli-core/_profile.py`); every tenant where authentication failed is listed under that hint | MFA (`AADSTS50076`), sign-in-frequency expiry (`AADSTS70043`) and broker interaction-required statuses are listed in the picker; choosing one starts an interactive sign-in inline. Any other failure (e.g. `AADSTS50079`, `AADSTS50158`, `AADSTS65001`, `AADSTS53003`) is dropped with a warning. With no terminal, or with `--subscription`, they are skipped with Python's hint. With `--use-azure-cli`, choosing such a tenant only retries the borrowed Azure CLI token; run the Python `az login --tenant` first |
+| Tenants needing interaction | Skipped with a warning to run `az login --tenant TENANT_ID` (`azure-cli-core/_profile.py`); every tenant where authentication failed is listed under that hint | MFA (`AADSTS50076`), sign-in-frequency expiry (`AADSTS70043`) and broker interaction-required statuses are listed in the picker; choosing one starts an interactive sign-in inline. Any other failure (e.g. `AADSTS50079`, `AADSTS50158`, `AADSTS65001`, `AADSTS53003`) is dropped with a warning. With no terminal, `--subscription` or `--skip-subscription-discovery`, they are skipped with Python's hint. With `--use-azure-cli`, choosing such a tenant only retries the borrowed Azure CLI token; run the Python `az login --tenant` first |
 | `--subscription` matching several subscriptions, no terminal | First match becomes the default | Error that lists the matching IDs |
 | `--claims-challenge` with the WAM broker | Sent to WAM | Sign-in goes through the browser instead; `--broker always` with it is an error |
 
@@ -61,7 +61,7 @@ Login (internal/auth/login.go)
   - `subscriptionThreshold = 10`; `useTenantSelection := ForceTenantSelection || len(allSubscriptions) > subscriptionThreshold`. The count covers active tenants only, not MFA tenants.
   - `canShowSelector`: stdin and stdout are terminals (`golang.org/x/term`).
   - `canLaunchBrowser`: false on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY`, with `CODESPACES=true`, or with `ACC_CLOUD` set (Cloud Shell, which also prints Python's Cloud Shell warning).
-  - `resolveTenant`, `discoverSubscriptions`, `matchSubscriptions`, `pickDefaultSubscription`, `tenantLevelAccount`, `keepSubscriptions`: helpers with unit tests.
+  - `resolveTenant`, `discoverSubscriptions`, `classifyTenants`, `matchSubscriptions`, `pickDefaultSubscription`, `tenantLevelAccount`, `keepSubscriptions`: helpers with unit tests.
   - `promptForTenant`, `promptForSubscriptionInTenant`, `promptForSubscriptionFlatWithMFA`, `authenticateMFATenant`: the pickers and the inline MFA sign-in.
 - `pkg/azure/msalauth.go`: `LoginOptions`/`SetLoginOptions`; `NewMSALInteractiveCredential` uses the tenant authority; `Authenticate` sends `--scope` and the decoded claims (`public.WithClaims`) to `AcquireTokenInteractive` or `AcquireTokenByDeviceCode`.
 - `pkg/azure/broker.go`: the WAM sign-in uses the tenant authority and `--scope`; every WAM request carries `msal_request_type=consumer_passthrough` (MSAL Python's `enable_msa_passthrough`).
@@ -82,11 +82,11 @@ Login (internal/auth/login.go)
 - Flat path: the recursive call does not update the caller's `activeTenants`, so only the selected subscription from a newly signed-in tenant is added to the saved profile (`Login` appends it if missing); that tenant's other subscriptions are not saved.
 - In azure-cli mode there is no browser flow; if the tenant still needs interaction the error surfaces from `AuthenticateForTenant`/discovery.
 - Cancelling a picker returns an error (`failed to select tenant` / `failed to select subscription`).
-- A tenant level account uses the tenant ID as its subscription ID, as in Python. ARM commands against it fail; tenant-level commands such as `az ad` work.
+- A tenant level account uses the tenant ID as its subscription ID, as in Python. ARM commands against it fail; commands that need only a tenant, such as `az account get-access-token --tenant`, still work.
 
 ## Tests
 
-- `internal/auth/login_test.go`: `TestMatchSubscriptions`, `TestPickDefaultSubscription`, `TestTenantLevelAccount`, `TestKeepSubscriptions`, `TestCanLaunchBrowser`, `TestResolveTenant`, `TestDiscoverSubscriptionsBareMode`, `TestLoginUsageErrors`, `TestLoginFlags`.
+- `internal/auth/login_test.go`: `TestMatchSubscriptions`, `TestPickDefaultSubscription`, `TestTenantLevelAccount`, `TestKeepSubscriptions`, `TestClassifyTenants`, `TestCanLaunchBrowser`, `TestResolveTenant`, `TestDiscoverSubscriptionsBareMode`, `TestLoginUsageErrors`, `TestLoginFlags`.
 - `internal/auth/broker_mode_test.go`: `TestResolveBrokerMode`, `TestReadConfigValue`, `TestBrokerConfigValueUsesAzureConfigDir`.
 - `pkg/azure/login_options_test.go`: `TestLoginAuthority`, `TestWithMSAPassthrough`.
 - `pkg/azure/discovery_test.go`: `TestNeedsInteractiveAuth`.

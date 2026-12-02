@@ -22,7 +22,7 @@ az login --use-azure-cli
   internal/auth/login.go      config.Delete()                     (only this CLI's -go files)
                               azure.SetAuthMode("azure-cli")      (override, no profile on disk yet)
                               BaseCredential() -> AzureCLICredential
-                              DiscoverAllSubscriptionsWithAuth, pick subscription
+                              Authenticate + discovery, pick subscription
                               config.Save(Profile{AuthMode:"azure-cli", AuthenticationRecord:nil})
 
 later commands

@@ -186,14 +186,14 @@ func DiscoverAllSubscriptions(ctx context.Context, baseCred azcore.TokenCredenti
 			})
 		} else if listed > 0 {
 			logger.Debug("Found %d subscription(s) in tenant '%s'", len(tenantSubs), tenantDisplay)
-			if len(tenantSubs) > 0 {
-				tenantInfos = append(tenantInfos, TenantInfo{
-					TenantID:      tenantID,
-					DisplayName:   tenantDisplay,
-					DefaultDomain: GetStringValue(tenant.DefaultDomain),
-					Subscriptions: tenantSubs,
-				})
-			}
+			// Subscriptions is empty when all were duplicates; such a tenant
+			// still gets a tenant level account with --allow-no-subscriptions.
+			tenantInfos = append(tenantInfos, TenantInfo{
+				TenantID:      tenantID,
+				DisplayName:   tenantDisplay,
+				DefaultDomain: GetStringValue(tenant.DefaultDomain),
+				Subscriptions: tenantSubs,
+			})
 		} else if !listFailed {
 			logger.Debug("No subscriptions found in tenant '%s'", tenantDisplay)
 			emptyTenants = append(emptyTenants, TenantIDName(tenantID, GetStringValue(tenant.DisplayName)))

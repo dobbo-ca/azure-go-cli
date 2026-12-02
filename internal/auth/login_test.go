@@ -201,3 +201,48 @@ func TestLoginFlags(t *testing.T) {
 		t.Errorf("--claims-challenge = %q", v)
 	}
 }
+
+func TestClassifyTenants(t *testing.T) {
+	infos := []azure.TenantInfo{
+		{TenantID: "home"}, // no subscriptions, listed first
+		{TenantID: "mfa", NeedsMFA: true},
+		{TenantID: "guest", Subscriptions: []config.Subscription{{ID: "sub-1", State: "Enabled", TenantID: "guest"}}},
+	}
+
+	active, mfa, pickable := classifyTenants(infos, true)
+	if len(active) != 2 || active[0].TenantID != "guest" || active[1].TenantID != "home" {
+		t.Fatalf("active = %+v, want guest then the tenant level home", active)
+	}
+	if active[1].Subscriptions[0].Name != tenantLevelAccountName {
+		t.Errorf("home account = %+v, want a tenant level account", active[1].Subscriptions)
+	}
+	if len(mfa) != 1 || mfa[0].TenantID != "mfa" || len(pickable) != 3 || pickable[0].TenantID != "home" {
+		t.Errorf("mfa = %+v, pickable = %+v", mfa, pickable)
+	}
+	// Python extends the list with tenant level accounts, so the default is
+	// the real subscription.
+	if got := pickDefaultSubscription(azure.GetAllSubscriptions(active), ""); got.ID != "sub-1" {
+		t.Errorf("default = %s, want sub-1", got.ID)
+	}
+	if infos[0].Subscriptions != nil {
+		t.Errorf("classifyTenants changed its input")
+	}
+
+	active, _, pickable = classifyTenants(infos, false)
+	if len(active) != 1 || active[0].TenantID != "guest" || len(pickable) != 2 {
+		t.Errorf("without tenant level: active = %+v, pickable = %+v", active, pickable)
+	}
+}
+
+func TestScopesWithArgs(t *testing.T) {
+	got, err := scopesWithArgs([]string{"a"}, true, []string{"b", "c"})
+	if err != nil || strings.Join(got, " ") != "a b c" {
+		t.Errorf("space-separated --scope = %v, %v; want a b c", got, err)
+	}
+	if got, err := scopesWithArgs([]string{"a"}, true, nil); err != nil || len(got) != 1 {
+		t.Errorf("single --scope = %v, %v", got, err)
+	}
+	if _, err := scopesWithArgs(nil, false, []string{"stray"}); err == nil || !strings.Contains(err.Error(), "unrecognized arguments: stray") {
+		t.Errorf("positional without --scope err = %v, want unrecognized arguments", err)
+	}
+}

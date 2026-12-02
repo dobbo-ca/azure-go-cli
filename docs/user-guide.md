@@ -106,7 +106,7 @@ az login --use-device-code
 az login --tenant <tenant> --skip-subscription-discovery --subscription <subscription-id>
 az login --tenant <tenant> --skip-sub
 
-# Keep tenants that have no subscriptions, as "N/A(tenant level account)" accounts (for 'az ad')
+# Keep tenants that have no subscriptions, as "N/A(tenant level account)" accounts
 az login --allow-no-subscriptions
 
 # Request a scope, or answer a claims challenge from a resource API
@@ -165,7 +165,7 @@ Design: [docs/design/login-use-azure-cli.md](design/login-use-azure-cli.md)
 
 On Windows, `az login` signs in through the Windows broker (WAM), which satisfies device-based Conditional Access without a browser. The broker DLL is bundled in the Windows build, and if broker sign-in fails the login retries in your browser.
 
-**How it differs from the Python Azure CLI.** Python also uses WAM by default on Windows, so WAM itself is not new. The differences: if WAM fails, Python reports the failure, whereas this CLI retries once in the browser and reports both errors if that also fails. Python has no setting to choose the broker DLL; this CLI lets you point at one with `AZ_MSALRUNTIME_DLL`. Python lets you turn WAM off with `az config set core.enable_broker_on_windows=false`; this CLI honors the same setting through its environment variable `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS=false`, and adds `az login --broker` to choose per login: `never` (browser only) or `always` (WAM only, no browser fallback). Python has no way to forbid the browser fallback.
+**How it differs from the Python Azure CLI.** Python also uses WAM by default on Windows, so WAM itself is not new. The differences: if WAM fails, Python reports the failure, whereas this CLI retries once in the browser and reports both errors if that also fails. Python has no setting to choose the broker DLL; this CLI lets you point at one with `AZ_MSALRUNTIME_DLL`. Python lets you turn WAM off with `az config set core.enable_broker_on_windows=false`; this CLI honors the same setting (the `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS` env var, then `[core] enable_broker_on_windows` in `$AZURE_CONFIG_DIR/config`), and adds `az login --broker` to choose per login: `never` (browser only) or `always` (WAM only, no browser fallback). Python has no way to forbid the browser fallback.
 
 ```powershell
 # Normal sign-in: uses WAM automatically on Windows (same as --broker auto)

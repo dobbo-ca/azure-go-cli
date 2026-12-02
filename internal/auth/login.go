@@ -190,23 +190,7 @@ func Login(ctx context.Context, o LoginOptions) error {
 	// with no subscriptions gets a tenant level account with
 	// --allow-no-subscriptions, or in bare --skip-subscription-discovery mode.
 	bareMode := o.SkipSubscriptionDiscovery && o.Subscription == ""
-	var activeTenants []azure.TenantInfo
-	var mfaTenants []azure.TenantInfo
-	var pickable []azure.TenantInfo // tenant picker entries, in discovery order
-	for _, t := range tenantInfos {
-		switch {
-		case t.NeedsMFA:
-			mfaTenants = append(mfaTenants, t)
-		case len(t.Subscriptions) > 0:
-			activeTenants = append(activeTenants, t)
-		case o.AllowNoSubscriptions || bareMode:
-			t.Subscriptions = []config.Subscription{tenantLevelAccount(t.TenantID)}
-			activeTenants = append(activeTenants, t)
-		default:
-			continue
-		}
-		pickable = append(pickable, t)
-	}
+	activeTenants, mfaTenants, pickable := classifyTenants(tenantInfos, o.AllowNoSubscriptions || bareMode)
 
 	if len(activeTenants) == 0 && o.SkipSubscriptionDiscovery && o.Subscription != "" {
 		return fmt.Errorf("The subscription '%s' could not be retrieved for '%s'. "+
@@ -227,6 +211,14 @@ func Login(ctx context.Context, o LoginOptions) error {
 
 	// Decide whether to use two-step or flat selection
 	useTenantSelection := o.ForceTenantSelection || len(allSubscriptions) > subscriptionThreshold
+
+	// Where no picker offers the MFA tenants, point at them as Python does.
+	if len(mfaTenants) > 0 && (o.Subscription != "" || !interactive || o.SkipSubscriptionDiscovery) {
+		logger.Warning("If you need to access subscriptions in the following tenants, please use `az login --tenant TENANT_ID`.")
+		for _, t := range mfaTenants {
+			logger.Warning("%s", azure.TenantIDName(t.TenantID, t.DisplayName))
+		}
+	}
 
 	if o.Subscription != "" {
 		// Non-interactive: --subscription names which subscription to use, so
@@ -262,12 +254,6 @@ func Login(ctx context.Context, o LoginOptions) error {
 		// No terminal for a picker (or nothing to pick from): keep the
 		// previous default if it is still there, else the first Enabled
 		// subscription, as Python does.
-		if len(mfaTenants) > 0 {
-			logger.Warning("If you need to access subscriptions in the following tenants, please use `az login --tenant TENANT_ID`.")
-			for _, t := range mfaTenants {
-				logger.Warning("%s", azure.TenantIDName(t.TenantID, t.DisplayName))
-			}
-		}
 		if len(allSubscriptions) == 0 {
 			return fmt.Errorf("no subscriptions found; the tenants that have them require interactive sign-in, run 'az login --tenant <id>' for one of: %s", tenantIDNames(mfaTenants))
 		}
@@ -383,6 +369,31 @@ func discoverSubscriptions(ctx context.Context, cred azcore.TokenCredential, aut
 	}
 	info.Subscriptions = subs
 	return []azure.TenantInfo{info}, nil
+}
+
+// classifyTenants splits discovered tenants into those with subscriptions
+// and those that need MFA, plus the tenant picker entries in discovery order.
+// With tenantLevel, a tenant with no subscriptions gets a tenant level
+// account; those tenants go after all the others, as Python extends its
+// subscription list with them, so the default is a real subscription when
+// there is one. Without tenantLevel they are dropped.
+func classifyTenants(infos []azure.TenantInfo, tenantLevel bool) (active, mfa, pickable []azure.TenantInfo) {
+	var bare []azure.TenantInfo
+	for _, t := range infos {
+		switch {
+		case t.NeedsMFA:
+			mfa = append(mfa, t)
+		case len(t.Subscriptions) > 0:
+			active = append(active, t)
+		case tenantLevel:
+			t.Subscriptions = []config.Subscription{tenantLevelAccount(t.TenantID)}
+			bare = append(bare, t)
+		default:
+			continue
+		}
+		pickable = append(pickable, t)
+	}
+	return append(active, bare...), mfa, pickable
 }
 
 // tenantLevelAccount is the account Python makes for a tenant with no
