@@ -43,7 +43,7 @@ fails with "no authentication record found" (`pkg/azure/multicred.go`).
 - Touching the Python CLI's files. We never read or write `service_principal_entries.*`;
   our store is Go-only.
 - Persisting a secret before a token has been acquired with it.
-- Interactive prompts in SP/MI flows (they run in CI).
+- Prompts in SP/MI flows when no TTY is attached (they run in CI).
 
 ## Approaches considered
 
@@ -85,7 +85,12 @@ default subscription's `user`:
 - else -> existing user path.
 
 Cross-tenant requests for an SP use the same entry with the requested tenant (Python
-behaviour). MI ignores the tenant (IMDS is single-tenant).
+behaviour; `Load` returns the fallback entry already aimed at the requested tenant).
+For MI, a token request for a tenant other than the account's fails with Python's
+`For managed identity account, getting access token for non-current tenants is not
+supported. The specified tenant must be the current tenant <tenant>` (`_profile.py`
+`get_raw_token`); auxiliary tenants are ignored. A `systemAssignedIdentity` account is
+routed by `user.name` alone, like Python, so a missing `assignedIdentityInfo` still works.
 
 ### Parts
 
@@ -97,7 +102,8 @@ behaviour). MI ignores the tenant (IMDS is single-tenant).
 - `pkg/azure/spstore.go` (phase 1): `ServicePrincipalStore` over
   `service_principal_entries-go.json` in the config dir: `Load(clientID, tenant)`,
   `Save(entry)` (replace by client+tenant), `Remove(clientID)`, `Clear()`. File 0600,
-  dir 0700. The store path follows the Go-only-files PR's config dir helper.
+  dir 0700, written with an O_EXCL temp file and rename. Writes hold a lock file, like
+  Python's `CrossPlatLock`, so parallel CI logins sharing a config dir keep all entries. The store path follows the Go-only-files PR's config dir helper.
 - `internal/auth/login.go` (phase 2): flags, quick checks, SP and MI login paths, and
   subscription discovery in one tenant with the new credential.
 - `pkg/azure/multicred.go` (phase 2): routing above.
@@ -109,11 +115,19 @@ behaviour). MI ignores the tenant (IMDS is single-tenant).
 - `-p` is the client secret only; a certificate needs `--certificate` (Python `main`).
 - `--use-cert-sn-issuer` without `--service-principal` -> error.
 - `--service-principal` without `--username` -> usage error text from `custom.py`.
-- Missing secret/cert/token with `--service-principal` in a non-interactive run ->
+- Missing secret/cert/token with `--service-principal`: prompt `Password: ` on a TTY
+  and use the answer as the secret; with no TTY ->
   `Please specify both username and password in non-interactive mode.`
 - No subscriptions -> `No subscriptions found for <appId>.` (SP);
   MI text from `login_with_managed_identity`.
 - Invalid PEM -> `Invalid certificate, please use a valid PEM file. Error detail: ...`.
+
+### Known differences
+
+- With `--use-cert-sn-issuer`, `x5c` holds the certificate that matches the key, then
+  any other certificates in the file (MSAL Go). Python sends only the first certificate.
+- `--certificate` also accepts a password-less PKCS#12 file (azidentity
+  `ParseCertificates`). Python accepts only PEM.
 
 ## Left to the builder
 

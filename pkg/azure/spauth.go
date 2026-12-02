@@ -43,7 +43,7 @@ func BuildServicePrincipalEntry(tenant, clientID, secret, certificate string, us
 }
 
 func expandHome(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~"+string(os.PathSeparator)) {
 		if home, err := os.UserHomeDir(); err == nil {
 			return home + p[1:]
 		}
@@ -125,12 +125,13 @@ func AssignedIdentityInfo(idType, idValue string) string {
 }
 
 // ManagedIdentityCredential builds the credential for an assignedIdentityInfo
-// value (the inverse of AssignedIdentityInfo).
+// value (the inverse of AssignedIdentityInfo). Empty means system-assigned:
+// Python reads only user.name for systemAssignedIdentity accounts.
 func ManagedIdentityCredential(info string, opts azcore.ClientOptions) (azcore.TokenCredential, error) {
 	idType, idValue, _ := strings.Cut(info, "-")
 	o := &azidentity.ManagedIdentityCredentialOptions{ClientOptions: opts}
 	switch idType {
-	case MISystemAssigned:
+	case MISystemAssigned, "":
 	case MIClientID:
 		o.ID = azidentity.ClientID(idValue)
 	case MIObjectID:

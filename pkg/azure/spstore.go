@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 )
@@ -50,23 +51,80 @@ func (s *ServicePrincipalStore) load() ([]ServicePrincipalEntry, error) {
 }
 
 func (s *ServicePrincipalStore) save(entries []ServicePrincipalEntry) error {
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
 	}
-	// Write then rename, so a crash never leaves a half-written secret file.
-	tmp := s.Path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	// Write a fresh 0600 temp file (O_EXCL, so never a planted file or
+	// symlink) then rename, so a crash never leaves a half-written store.
+	f, err := os.CreateTemp(filepath.Dir(s.Path), spStoreFile+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.Path)
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(f.Name(), s.Path)
+	}
+	if werr != nil {
+		os.Remove(f.Name())
+	}
+	return werr
+}
+
+// lock serialises read-modify-write across processes (Python wraps the
+// store in a CrossPlatLock), so parallel CI logins sharing a config dir do
+// not drop each other's entries.
+// ponytail: O_EXCL lock file, breaks a lock older than 10s left by a crash.
+func (s *ServicePrincipalStore) lock() (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+		return nil, err
+	}
+	name := s.Path + ".lock"
+	for deadline := time.Now().Add(15 * time.Second); ; {
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err == nil {
+			f.Close()
+			return func() { os.Remove(name) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
+		if fi, serr := os.Stat(name); serr == nil && time.Since(fi.ModTime()) > 10*time.Second {
+			os.Remove(name)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timed out waiting for lock %s", name)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// update runs fn on the entries under the lock and saves the result if
+// fn reports a change.
+func (s *ServicePrincipalStore) update(fn func([]ServicePrincipalEntry) ([]ServicePrincipalEntry, bool)) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	entries, err := s.load()
+	if err != nil {
+		return err
+	}
+	if entries, changed := fn(entries); changed {
+		return s.save(entries)
+	}
+	return nil
 }
 
 // Load mirrors ServicePrincipalStore.load_entry: an exact client+tenant
 // match, else the client's first entry (assumed to be an app credential).
+// The fallback entry is returned with Tenant set to the requested tenant,
+// since Python always authenticates against the requested tenant.
 func (s *ServicePrincipalStore) Load(clientID, tenant string) (ServicePrincipalEntry, error) {
 	entries, err := s.load()
 	if err != nil {
@@ -85,40 +143,35 @@ func (s *ServicePrincipalStore) Load(clientID, tenant string) (ServicePrincipalE
 		return ServicePrincipalEntry{}, fmt.Errorf("Could not retrieve credential from local cache for service principal %s. Run `az login` for this service principal.", clientID)
 	}
 	logger.Warning("Could not retrieve credential from local cache for service principal %s under tenant %s. Trying credential under tenant %s, assuming that is an app credential.", clientID, tenant, matched[0].Tenant)
-	return matched[0], nil
+	e := matched[0]
+	e.Tenant = tenant
+	return e, nil
 }
 
 // Save replaces any entry with the same client ID and tenant.
 func (s *ServicePrincipalStore) Save(entry ServicePrincipalEntry) error {
-	entries, err := s.load()
-	if err != nil {
-		return err
-	}
-	kept := []ServicePrincipalEntry{}
-	for _, e := range entries {
-		if e.ClientID != entry.ClientID || e.Tenant != entry.Tenant {
-			kept = append(kept, e)
+	return s.update(func(entries []ServicePrincipalEntry) ([]ServicePrincipalEntry, bool) {
+		kept := []ServicePrincipalEntry{}
+		for _, e := range entries {
+			if e.ClientID != entry.ClientID || e.Tenant != entry.Tenant {
+				kept = append(kept, e)
+			}
 		}
-	}
-	return s.save(append(kept, entry))
+		return append(kept, entry), true
+	})
 }
 
 // Remove deletes every entry for clientID. A missing client is not an error.
 func (s *ServicePrincipalStore) Remove(clientID string) error {
-	entries, err := s.load()
-	if err != nil {
-		return err
-	}
-	kept := []ServicePrincipalEntry{}
-	for _, e := range entries {
-		if e.ClientID != clientID {
-			kept = append(kept, e)
+	return s.update(func(entries []ServicePrincipalEntry) ([]ServicePrincipalEntry, bool) {
+		kept := []ServicePrincipalEntry{}
+		for _, e := range entries {
+			if e.ClientID != clientID {
+				kept = append(kept, e)
+			}
 		}
-	}
-	if len(kept) == len(entries) {
-		return nil
-	}
-	return s.save(kept)
+		return kept, len(kept) != len(entries)
+	})
 }
 
 // Clear deletes the store file (logout_all_service_principal).

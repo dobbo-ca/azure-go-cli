@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -181,6 +182,9 @@ func TestManagedIdentityCredentialUserAssigned(t *testing.T) {
 	if r.URL.Query().Get("client_id") != testClientID {
 		t.Errorf("IMDS request %s has no client_id", r.URL)
 	}
+	if _, err := ManagedIdentityCredential("", azcore.ClientOptions{}); err != nil {
+		t.Errorf("empty info (system-assigned) rejected: %v", err)
+	}
 	if _, err := ManagedIdentityCredential("Bogus-x", azcore.ClientOptions{}); err == nil {
 		t.Error("unknown ID type accepted")
 	}
@@ -218,8 +222,9 @@ func TestServicePrincipalStore(t *testing.T) {
 	if e, err := s.Load("c1", "t1"); err != nil || e.ClientSecret != "new" {
 		t.Fatalf("Load replaced entry: %+v %v", e, err)
 	}
-	// Another tenant falls back to the client's first entry.
-	if e, err := s.Load("c1", "t2"); err != nil || e.Tenant != "t1" {
+	// Another tenant falls back to the client's first entry, aimed at the
+	// requested tenant.
+	if e, err := s.Load("c1", "t2"); err != nil || e.Tenant != "t2" || e.ClientSecret != "new" {
 		t.Fatalf("fallback: %+v %v", e, err)
 	}
 	must(s.Remove("c1"))
@@ -234,5 +239,32 @@ func TestServicePrincipalStore(t *testing.T) {
 	must(s.Clear())
 	if _, err := os.Stat(s.Path); !os.IsNotExist(err) {
 		t.Fatal("Clear left the file")
+	}
+}
+
+func TestServicePrincipalStoreConcurrentSaves(t *testing.T) {
+	s := &ServicePrincipalStore{Path: filepath.Join(t.TempDir(), spStoreFile)}
+	var wg sync.WaitGroup
+	errs := make(chan error, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- s.Save(ServicePrincipalEntry{ClientID: big.NewInt(int64(i)).String(), Tenant: "t", ClientSecret: "x"})
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := s.load()
+	if err != nil || len(entries) != 20 {
+		t.Fatalf("entries = %d, err = %v", len(entries), err)
+	}
+	if left, _ := filepath.Glob(s.Path + "*"); len(left) != 1 {
+		t.Errorf("leftover temp or lock files: %v", left)
 	}
 }
