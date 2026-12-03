@@ -82,10 +82,7 @@ Design: [docs/design/az-session.md](design/az-session.md)
 
 When you have access to many tenants and subscriptions, `az login` can ask for a tenant first and then a subscription in it. Tenants that need MFA (AADSTS50076) or a fresh sign-in after a sign-in-frequency token expiry (AADSTS70043) are listed in the picker, and choosing one signs you in to that tenant on the spot. Tenants that fail silent sign-in for any other reason are dropped with a warning.
 
-**Differences from the Python CLI.** Python shows one flat table of subscriptions and tenants (in an interactive terminal, and skipped when `--subscription` matches exactly one subscription), has no `--tenant-selection` flag, and skips tenants that need interaction with a warning to run `az login --tenant TENANT_ID`. Here, up to 10 subscriptions show a flat picker; more than 10 (or `--tenant-selection`) shows a tenant picker, then a subscription picker. MFA-blocked tenants appear marked "requires sign-in" (at the bottom of the flat list, or in the tenant picker). Also:
-
-- Python accepts any verified domain for `--tenant`; here only the tenant ID or the tenant's default domain matches.
-- `--subscription` is case-sensitive and has no `-s` short form (Python's is case-insensitive and accepts `-s`).
+**Differences from the Python CLI.** Python shows one flat table of subscriptions and tenants, has no `--tenant-selection` flag, and skips tenants that need interaction with a warning to run `az login --tenant TENANT_ID`. Here, up to 10 subscriptions show a flat picker; more than 10 (or `--tenant-selection`) shows a tenant picker, then a subscription picker. MFA-blocked tenants appear marked "requires sign-in" (at the bottom of the flat list, or in the tenant picker). Also, if `--subscription` matches more than one subscription by name and there is no terminal, login fails and asks for the subscription ID; Python picks the first match.
 
 ```bash
 # Default: flat picker for 10 or fewer subscriptions, tenant-then-subscription above that
@@ -94,22 +91,41 @@ az login
 # Always pick the tenant first
 az login --tenant-selection
 
-# Limit login to one tenant (tenant ID or the tenant's default domain), then pick among its subscriptions
-# (if that tenant has more than 10 subscriptions, a one-entry tenant picker is shown first)
+# Sign in to one tenant (tenant ID or any verified domain) and list only its subscriptions
 az login --tenant contoso.onmicrosoft.com
 az login -t 00000000-0000-0000-0000-000000000000
 
-# Skip the picker entirely (exact, case-sensitive subscription ID or name; first match wins)
+# Skip the picker (subscription ID or name, case-insensitive)
 az login --subscription "My Subscription"
+az login -s 00000000-0000-0000-0000-000000000000
+
+# Sign in on another device (also used automatically when no browser can open)
+az login --use-device-code
+
+# Skip subscription discovery: one GET for the subscription, or none at all
+az login --tenant <tenant> --skip-subscription-discovery --subscription <subscription-id>
+az login --tenant <tenant> --skip-sub
+
+# Keep tenants that have no subscriptions, as "N/A(tenant level account)" accounts
+az login --allow-no-subscriptions
+
+# Request a scope, or answer a claims challenge from a resource API
+az login --scope https://graph.microsoft.com/.default
+az login --claims-challenge <base64-claims>
 ```
 
 Notes and limitations:
 
-- `--subscription` never signs in to MFA-blocked tenants. If the subscription is not found and such tenants exist, the error tells you to run `az login` without `--subscription`.
+- `--tenant` signs in at that tenant's authority, so its MFA and Conditional Access are satisfied by the sign-in itself. A domain is resolved to the tenant ID through its OpenID configuration document.
+- `--skip-subscription-discovery` (alias `--skip-sub`) requires `--tenant`. With `--subscription` it must be a subscription ID. Without `--subscription` the profile has a tenant level account only.
+- `--subscription` never signs in to MFA-blocked tenants. If the subscription is not found and such tenants exist, the error tells you to run `az login --tenant <id>`.
 - If you pick an MFA-blocked tenant in the flat list, only the subscription you then select from it is saved to your profile; in the tenant-first flow all of its subscriptions are saved.
-- With `--use-azure-cli`, choosing an MFA-blocked tenant does not sign you in; it only retries the borrowed Azure CLI token. Run the Python `az login --tenant` first.
-- The pickers need an interactive terminal.
-- Python's `--use-device-code`, service principal, managed identity, `--allow-no-subscriptions` and `--scope` login options are not available, even though the browser prompt text and `az login --help` mention device code flow.
+- With `--use-azure-cli`, choosing an MFA-blocked tenant does not sign you in; it only retries the borrowed Azure CLI token. Run the Python `az login --tenant` first. `--scope` and `--claims-challenge` cannot be combined with `--use-azure-cli`.
+- When stdin or stdout is not a terminal, no picker is shown. The default is the `--subscription` match, else the previous default subscription if it is still present, else the first Enabled subscription.
+- The device code flow is used without `--use-device-code` on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, in GitHub Codespaces (`CODESPACES=true`) and in Azure Cloud Shell (`ACC_CLOUD` set).
+- `--claims-challenge` is sent with the sign-in, through the browser, the device code flow, or the WAM broker.
+- The WAM broker can be turned off with `--broker never`, `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS=false`, or `az config set core.enable_broker_on_windows=false` (read from `$AZURE_CONFIG_DIR/config`, default `~/.azure/config`), in that order of precedence.
+- Python's service principal and managed identity login options are not available.
 
 Design: [docs/design/login-tenant-selection.md](design/login-tenant-selection.md)
 
@@ -149,7 +165,7 @@ Design: [docs/design/login-use-azure-cli.md](design/login-use-azure-cli.md)
 
 On Windows, `az login` signs in through the Windows broker (WAM), which satisfies device-based Conditional Access without a browser. The broker DLL is bundled in the Windows build, and if broker sign-in fails the login retries in your browser.
 
-**How it differs from the Python Azure CLI.** Python also uses WAM by default on Windows, so WAM itself is not new. The differences: if WAM fails, Python reports the failure, whereas this CLI retries once in the browser and reports both errors if that also fails. Python has no setting to choose the broker DLL; this CLI lets you point at one with `AZ_MSALRUNTIME_DLL`. Python lets you turn WAM off with `az config set core.enable_broker_on_windows=false`; this CLI honors the same setting through its environment variable `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS=false`, and adds `az login --broker` to choose per login: `never` (browser only) or `always` (WAM only, no browser fallback). Python has no way to forbid the browser fallback.
+**How it differs from the Python Azure CLI.** Python also uses WAM by default on Windows, so WAM itself is not new. The differences: if WAM fails, Python reports the failure, whereas this CLI retries once in the browser and reports both errors if that also fails. Python has no setting to choose the broker DLL; this CLI lets you point at one with `AZ_MSALRUNTIME_DLL`. Python lets you turn WAM off with `az config set core.enable_broker_on_windows=false`; this CLI honors the same setting (the `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS` env var, then `[core] enable_broker_on_windows` in `$AZURE_CONFIG_DIR/config`), and adds `az login --broker` to choose per login: `never` (browser only) or `always` (WAM only, no browser fallback). Python has no way to forbid the browser fallback.
 
 ```powershell
 # Normal sign-in: uses WAM automatically on Windows (same as --broker auto)

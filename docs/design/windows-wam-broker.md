@@ -16,7 +16,7 @@ The differences are behavioural:
 |---|---|---|
 | Broker unavailable | falls back to the browser with a logged warning | falls back to the browser silently (debug log only) |
 | Broker sign-in fails | error returned, no browser retry | one retry in the browser flow; both errors reported if that also fails |
-| Turning WAM off | `core.enable_broker_on_windows=false` (config or `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS`) | `az login --broker never`, or the same env var |
+| Turning WAM off | `core.enable_broker_on_windows=false` (config or `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS`) | `az login --broker never`, the same env var, or the same config setting |
 | Forbidding the browser fallback | not possible | `az login --broker always` |
 | Choosing the broker DLL | none | `AZ_MSALRUNTIME_DLL`, or `msalruntime.dll` next to `az.exe` |
 | DLL source | pip package | embedded in the Windows binary, extracted on first use |
@@ -25,10 +25,12 @@ The differences are behavioural:
 
 `internal/auth/broker_mode.go`:
 
-- `resolveBrokerMode(flag, env)`: the `--broker` flag (`auto|always|never`)
+- `resolveBrokerMode(flag, env, cfg)`: the `--broker` flag (`auto|always|never`)
   wins; otherwise `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS` (Python's env form of
   `core.enable_broker_on_windows`, same boolean spellings as configparser:
-  false/0/no/off -> `never`, true/1/yes/on -> `auto`); otherwise `auto`.
+  false/0/no/off -> `never`, true/1/yes/on -> `auto`); otherwise
+  `[core] enable_broker_on_windows` from `$AZURE_CONFIG_DIR/config` (default
+  `~/.azure/config`, read by `brokerConfigValue`); otherwise `auto`.
   Invalid values are errors.
 - `chooseAuthMode(useAzureCLI, mode, startBroker)`: azure-cli mode never starts
   the broker and rejects `always`; `never` returns the default mode without
@@ -50,8 +52,8 @@ az login (internal/auth/login.go)
             |-- fail, auto: browser flow (silent, debug log only)
             |-- fail, always: error, profile untouched
             `-- ok: authMode = broker
-  azure.BaseCredential()   -> BrokerCredential (interactive, tenant "organizations")
-  DiscoverAllSubscriptionsWithAuth
+  azure.BaseCredential()   -> BrokerCredential (interactive, --tenant or "organizations")
+  Authenticate + discoverSubscriptions
       |-- ok: save profile (AuthMode, BrokerAccountID)
       `-- error, authMode==broker, mode != always, ctx not cancelled:
             SetAuthMode(default); BaseCredential() -> MSAL interactive; rediscover

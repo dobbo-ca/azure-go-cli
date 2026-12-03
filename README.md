@@ -23,7 +23,7 @@ These features are not in the official Python Azure CLI, or work differently the
 ## Features
 
 ### Authentication & Account Management
-- `az login` - Authenticate with Azure using device code flow
+- `az login` - Authenticate with Azure (browser, device code flow, or the Windows WAM broker)
 - `az logout` - Sign out from Azure
 - `az account` - Manage subscriptions and authentication tokens
 
