@@ -123,7 +123,7 @@ Notes and limitations:
 - With `--use-azure-cli`, choosing an MFA-blocked tenant does not sign you in; it only retries the borrowed Azure CLI token. Run the Python `az login --tenant` first. `--scope` and `--claims-challenge` cannot be combined with `--use-azure-cli`.
 - When stdin or stdout is not a terminal, no picker is shown. The default is the `--subscription` match, else the previous default subscription if it is still present, else the first Enabled subscription.
 - The device code flow is used without `--use-device-code` on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, in GitHub Codespaces (`CODESPACES=true`) and in Azure Cloud Shell (`ACC_CLOUD` set).
-- `--claims-challenge` signs in through the browser, not the WAM broker, because this CLI cannot send claims to WAM. `--broker always --claims-challenge` is an error.
+- `--claims-challenge` is sent with the sign-in, through the browser, the device code flow, or the WAM broker.
 - The WAM broker can be turned off with `--broker never`, `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS=false`, or `az config set core.enable_broker_on_windows=false` (read from `$AZURE_CONFIG_DIR/config`, default `~/.azure/config`), in that order of precedence.
 - Python's service principal and managed identity login options are not available.
 

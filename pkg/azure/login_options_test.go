@@ -30,7 +30,11 @@ func TestWithMSAPassthrough(t *testing.T) {
 	}
 	in := map[string]string{"token_type": "ssh-cert"}
 	got = withMSAPassthrough(in)
-	if got["msal_request_type"] != "consumer_passthrough" || got["token_type"] != "ssh-cert" {
+	if _, ok := got["msal_request_type"]; ok || got["token_type"] != "ssh-cert" {
+		t.Errorf("withMSAPassthrough(ssh-cert) = %v, want no passthrough", got)
+	}
+	got = withMSAPassthrough(map[string]string{"client_session": "s"})
+	if got["msal_request_type"] != "consumer_passthrough" || got["client_session"] != "s" {
 		t.Errorf("withMSAPassthrough(extra) = %v", got)
 	}
 	if len(in) != 1 {

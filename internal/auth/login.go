@@ -96,14 +96,6 @@ func Login(ctx context.Context, o LoginOptions) error {
 		}
 		brokerMode = BrokerNever
 	}
-	// Our WAM binding cannot send a claims challenge, so a challenge goes
-	// through the browser, which can.
-	if claims != "" && !o.UseAzureCLI {
-		if brokerMode == BrokerAlways {
-			return fmt.Errorf("--broker always cannot be combined with --claims-challenge")
-		}
-		brokerMode = BrokerNever
-	}
 
 	// Pick the sign-in mode before touching the profile, so a --broker always
 	// failure leaves the existing login intact.

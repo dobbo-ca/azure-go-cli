@@ -170,13 +170,18 @@ func (b *BrokerCredential) silent(ctx context.Context, authority string, scopes 
 		return nil, err
 	}
 	defer account.Close()
-	return msalruntime.AcquireTokenSilently(ctx, account, authority, brokerClientID, scopes, claims, withMSAPassthrough(extra))
+	return msalruntime.AcquireTokenSilently(ctx, account, authority, brokerClientID, scopes, claims, extra)
 }
 
 // withMSAPassthrough returns extra plus msal_request_type=consumer_passthrough,
 // which MSAL Python sends to WAM for azure-cli's enable_msa_passthrough so
-// that personal Microsoft accounts can sign in as guests of a tenant.
+// that personal Microsoft accounts can sign in as guests of a tenant. Like
+// MSAL Python, only interactive sign-ins send it, and never for an SSH
+// certificate (a known PyMsalRuntime issue).
 func withMSAPassthrough(extra map[string]string) map[string]string {
+	if extra["token_type"] == "ssh-cert" {
+		return extra
+	}
 	out := map[string]string{"msal_request_type": "consumer_passthrough"}
 	for k, v := range extra {
 		out[k] = v
