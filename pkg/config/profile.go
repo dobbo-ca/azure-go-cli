@@ -74,6 +74,12 @@ func goFile(base, ext string) (string, error) {
 	return sessionFile(base+"-go", ext)
 }
 
+// GoFile returns <Dir>/<base>-go[-<AZ_SESSION>]<ext>, for state kept per
+// session next to the profile.
+func GoFile(base, ext string) (string, error) {
+	return goFile(base, ext)
+}
+
 // sessionFile returns <Dir>/<base>[-<session>]<ext>, where session is
 // AZ_SESSION. AZ_SESSION is only a file-name suffix, so path separators in it
 // are rejected.

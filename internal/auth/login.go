@@ -70,6 +70,10 @@ type LoginOptions struct {
 	ClientID   string
 	ObjectID   string
 	ResourceID string
+
+	// Output prints a service principal or managed identity login's
+	// account list honouring -o and --query; nil prints JSON to stdout.
+	Output func(any) error
 }
 
 func Login(ctx context.Context, o LoginOptions) error {

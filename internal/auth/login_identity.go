@@ -11,6 +11,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/cdobbyn/azure-go-cli/pkg/azure"
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"golang.org/x/term"
 )
 
@@ -122,9 +123,10 @@ func loginIdentity(ctx context.Context, o LoginOptions, tenant string) error {
 		user = config.User{Name: o.Username, Type: azure.UserTypeServicePrincipal, UseCertSNIssuerAuth: o.UseCertSNIssuer}
 	}
 
-	// Managed identity ignores --subscription and --skip-subscription-discovery,
-	// as Python's login_with_managed_identity does.
-	skip := o.SkipSubscriptionDiscovery && !o.Identity
+	// Managed identity ignores --subscription, as Python's
+	// login_with_managed_identity does. --skip-subscription-discovery needs
+	// --tenant, which --identity rejects.
+	skip := o.SkipSubscriptionDiscovery
 	subscription := o.Subscription
 	if o.Identity {
 		subscription = ""
@@ -137,6 +139,8 @@ func loginIdentity(ctx context.Context, o LoginOptions, tenant string) error {
 	case skip:
 		if s, err := getSubscription(ctx, tenant, subscription, cred); err == nil {
 			subs = []config.Subscription{*s}
+		} else {
+			logger.Warning("Failed to retrieve subscription %s: %v", subscription, err)
 		}
 	default:
 		if subs, err = discoverTenantSubs(ctx, tenant, cred); err != nil {
@@ -159,11 +163,17 @@ func loginIdentity(ctx context.Context, o LoginOptions, tenant string) error {
 		}
 	}
 
+	// Python returns only the --subscription matches when there are any.
 	var selected *config.Subscription
+	var matched []config.Subscription
 	if subscription != "" {
-		if m := matchSubscriptions(subs, subscription); len(m) > 0 {
-			selected = &m[0]
-		} else if !skip {
+		matched = matchSubscriptions(subs, subscription)
+		switch {
+		case len(matched) > 0:
+			selected = &matched[0]
+		case skip:
+			logger.Warning("Subscription '%s' not found. Profile has tenant-level account only.", subscription)
+		default:
 			return fmt.Errorf("Subscription '%s' not found. Check the ID or name and try again.", subscription)
 		}
 	}
@@ -175,19 +185,28 @@ func loginIdentity(ctx context.Context, o LoginOptions, tenant string) error {
 		subs[i].User = user
 		subs[i].IsDefault = subs[i].ID == selectedID
 	}
+	for i := range matched {
+		matched[i].User = user
+		matched[i].IsDefault = matched[i].ID == selectedID
+	}
 
 	// Replace the previous login only now that the new one works.
 	_ = config.Delete()
 	if err := config.Save(&config.Profile{Subscriptions: subs}); err != nil {
 		return fmt.Errorf("failed to save profile: %w", err)
 	}
-	return printLoginSubscriptions(subs)
+	if len(matched) > 0 {
+		subs = matched
+	}
+	// Python renames environmentName to cloudName for a service principal,
+	// but returns a managed identity's accounts as they are.
+	return printLoginSubscriptions(subs, !o.Identity, o.Output)
 }
 
-// printLoginSubscriptions prints the account list Python's az login returns
-// for a non-interactive login, with environmentName renamed to cloudName.
-func printLoginSubscriptions(subs []config.Subscription) error {
-	out := make([]map[string]any, len(subs))
+// printLoginSubscriptions prints the account list Python's az login returns,
+// through out (the -o/--query aware printer) or as JSON on stdout.
+func printLoginSubscriptions(subs []config.Subscription, cloudName bool, out func(any) error) error {
+	list := make([]map[string]any, len(subs))
 	for i, s := range subs {
 		data, err := json.Marshal(s)
 		if err != nil {
@@ -197,14 +216,19 @@ func printLoginSubscriptions(subs []config.Subscription) error {
 		if err := json.Unmarshal(data, &m); err != nil {
 			return err
 		}
-		m["cloudName"] = m["environmentName"]
-		delete(m, "environmentName")
+		if cloudName {
+			m["cloudName"] = m["environmentName"]
+			delete(m, "environmentName")
+		}
 		if v, ok := m["homeTenantId"]; ok && v == "" {
 			delete(m, "homeTenantId")
 		}
-		out[i] = m
+		list[i] = m
 	}
-	data, err := json.MarshalIndent(out, "", "  ")
+	if out != nil {
+		return out(list)
+	}
+	data, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
 	}

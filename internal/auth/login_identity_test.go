@@ -119,18 +119,62 @@ func TestLoginServicePrincipal(t *testing.T) {
 	if !strings.Contains(out, `"cloudName": "AzureCloud"`) || strings.Contains(out, "environmentName") || !strings.Contains(out, `"type": "servicePrincipal"`) {
 		t.Errorf("output:\n%s", out)
 	}
+	if strings.Contains(out, "s3cret") {
+		t.Error("secret printed")
+	}
 
 	// Token routing: every later command gets the service principal.
-	if _, err := azure.GetCredential(); err != nil {
-		t.Fatalf("GetCredential for a service principal profile: %v", err)
+	cred, err := azure.GetCredential()
+	if _, ok := cred.(*azidentity.ClientSecretCredential); err != nil || !ok {
+		t.Fatalf("GetCredential for a service principal profile = %T, %v", cred, err)
+	}
+	if cred, err := azure.AuthenticateForTenant(context.Background(), idTenant); err != nil {
+		t.Fatalf("AuthenticateForTenant = %T, %v", cred, err)
+	} else if _, ok := cred.(*azidentity.ClientSecretCredential); !ok {
+		t.Fatalf("AuthenticateForTenant opened a user sign-in: %T", cred)
+	}
+
+	// Logout of another app removes only its secret.
+	if err := store.Save(azure.ServicePrincipalEntry{ClientID: "other", Tenant: idTenant, ClientSecret: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Logout("other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load("other", idTenant); err == nil {
+		t.Error("logout --username other kept its secret")
+	}
+	if _, err := config.Load(); err != nil {
+		t.Error("logout --username other removed the current profile")
 	}
 
 	// Logout removes the stored secret and the profile.
-	if err := Logout(); err != nil {
+	if err := Logout(""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Load(idApp, idTenant); err == nil {
 		t.Error("secret survives logout")
+	}
+}
+
+func TestLoginServicePrincipalSubscriptionOutput(t *testing.T) {
+	_, stdout := identityEnv(t, staticCred{token: "tok"}, testSubs())
+	err := Login(context.Background(), LoginOptions{ServicePrincipal: true, Username: idApp, Password: "s", Tenant: idTenant, Subscription: "dev"})
+	out := stdout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Python prints only the matches; the profile keeps all.
+	if strings.Contains(out, "Prod") || !strings.Contains(out, "Dev") {
+		t.Errorf("output:\n%s", out)
+	}
+	p, _ := config.Load()
+	if len(p.Subscriptions) != 2 || !p.Subscriptions[0].IsDefault {
+		t.Errorf("profile = %+v", p.Subscriptions)
+	}
+	if err := Login(context.Background(), LoginOptions{ServicePrincipal: true, Username: idApp, Password: "s", Tenant: idTenant, Subscription: "nope"}); err == nil ||
+		err.Error() != "Subscription 'nope' not found. Check the ID or name and try again." {
+		t.Errorf("err = %v", err)
 	}
 }
 
@@ -176,9 +220,13 @@ func fakeJWT(tid string) string {
 func TestLoginManagedIdentity(t *testing.T) {
 	_, stdout := identityEnv(t, staticCred{token: fakeJWT(idTenant)}, testSubs())
 	err := Login(context.Background(), LoginOptions{Identity: true, ClientID: idApp})
-	stdout()
+	out := stdout()
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Python returns a managed identity's accounts without the cloudName rename.
+	if !strings.Contains(out, `"environmentName"`) || strings.Contains(out, "cloudName") {
+		t.Errorf("output:\n%s", out)
 	}
 	p, _ := config.Load()
 	u := p.Subscriptions[0].User
@@ -193,8 +241,17 @@ func TestLoginManagedIdentity(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), "For managed identity account, getting access token for non-current tenants is not supported.") {
 		t.Errorf("other tenant: %v", err)
 	}
-	if _, err := azure.TenantCredential(idTenant, azidentity.AuthenticationRecord{}); err != nil {
-		t.Errorf("current tenant: %v", err)
+	cred, err := azure.TenantCredential(idTenant, azidentity.AuthenticationRecord{})
+	if err != nil {
+		t.Fatalf("current tenant: %v", err)
+	}
+	// aks get-token --tenant-id passes the tenant on the request instead.
+	_, err = cred.GetToken(context.Background(), policy.TokenRequestOptions{Scopes: []string{armScope}, TenantID: "00000000-0000-0000-0000-000000000000"})
+	if err == nil || !strings.HasPrefix(err.Error(), "For managed identity account") {
+		t.Errorf("request for another tenant: %v", err)
+	}
+	if _, _, err := azure.IdentitySSHCertificate(context.Background(), "s", "{}", "k"); err == nil || err.Error() != "VM SSH currently doesn't support managed identity." {
+		t.Errorf("SSH for managed identity: %v", err)
 	}
 }
 

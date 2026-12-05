@@ -109,22 +109,40 @@ routed by `user.name` alone, like Python, so a missing `assignedIdentityInfo` st
   `Save(entry)` (replace by client+tenant), `Remove(clientID)`, `Clear()`. File 0600,
   dir 0700, written with an O_EXCL temp file and rename. Writes hold a lock file, like
   Python's `CrossPlatLock`, so parallel CI logins sharing a config dir keep all
-  entries. One store for every `AZ_SESSION`, like Python's single store.
-- `pkg/azure/identity.go`: `IdentityCredential` (routing above) and the identity path
-  of `DiscoverAllSubscriptionsFromCache`, which lists only the account's tenant and
-  keeps the `user` on every subscription so `az account set` does not drop it.
+  entries. The file is per `AZ_SESSION` (`config.GoFile`), like the profile: Python
+  has one store, but a shared one would let a logout in one session delete the secret
+  another session still signs in with.
+- `pkg/azure/identity.go`: `IdentityCredential` (routing above; the managed identity
+  credential also rejects another tenant on the request, for `aks get-token
+  --tenant-id`), the identity path of `DiscoverAllSubscriptionsFromCache` (only the
+  account's tenant, with the `user` kept on every subscription so `az account set`
+  does not drop it), and `IdentitySSHCertificate`. `AuthenticateForTenant` returns
+  the identity credential too, so the `az support` TUI never opens a user sign-in.
+- SSH certificates (`az ssh vm`, `az network bastion ssh --auth-type aad`): Python's
+  `get_msal_token` sends `token_type=ssh-cert`, `req_cnf` and `key_id` with a client
+  credentials request. azidentity cannot add form fields, so
+  `ServicePrincipalEntry.SSHCertificate` uses MSAL's confidential client with an
+  authentication scheme. Managed identity fails with Python's
+  `VM SSH currently doesn't support managed identity.`
 - `pkg/config/profile.go`: `User.AssignedIdentityInfo`, `User.UseCertSNIssuerAuth`.
 - `internal/auth/login_identity.go`: Python's quick argument checks (run first in
   `Login`), and the SP and MI login. The old profile is replaced only after the token
   and subscription lookup succeed. `--subscription`, `--skip-subscription-discovery`
-  and `--allow-no-subscriptions` follow Python's `Profile.login`; MI ignores the first
-  two, like `login_with_managed_identity`. The output is Python's: the subscription
-  list as JSON, `environmentName` renamed to `cloudName`.
-- `internal/auth/logout.go`: removes the current account's entries
-  (`logout_service_principal`) before the profile. `az account clear` deletes the
-  store (`logout_all_service_principal`).
+  and `--allow-no-subscriptions` follow Python's `Profile.login`, including its
+  warnings; MI ignores `--subscription`, like `login_with_managed_identity`. The
+  output is Python's, through the `-o`/`--query` printer: the account list (only the
+  `--subscription` matches when there are any), with `environmentName` renamed to
+  `cloudName` for an SP but not for an MI.
+- `internal/auth/logout.go`: removes a service principal's entries
+  (`logout_service_principal`) before the profile; `az logout --username <other>`
+  removes only that app's entries. `az account clear` deletes the store
+  (`logout_all_service_principal`).
 - Token errors from Entra are shown as their `error_description`, as Python's
-  `check_result` does (`azure.AADError`).
+  `check_result` does (`azure.AADError`), with Python's `--certificate` hint for
+  AADSTS7000215. Python's other recommendation (an `az login --tenant` command) is not
+  added.
+- `homeTenantId` comes from ARM's subscription `tenantId`, as Python's
+  `_attach_token_tenant`; `managedByTenants` is not kept.
 
 ### Python behaviours matched
 

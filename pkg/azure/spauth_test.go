@@ -23,6 +23,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/confidential"
 )
 
 const testClientID = "11111111-2222-3333-4444-555555555555"
@@ -203,7 +204,7 @@ func TestTenantFromAccessToken(t *testing.T) {
 }
 
 func TestServicePrincipalStore(t *testing.T) {
-	s := &ServicePrincipalStore{Path: filepath.Join(t.TempDir(), "sub", spStoreFile)}
+	s := &ServicePrincipalStore{Path: filepath.Join(t.TempDir(), "sub", "service_principal_entries-go.json")}
 	if _, err := s.Load("c1", "t1"); err == nil || !strings.Contains(err.Error(), "Run `az login` for this service principal.") {
 		t.Fatalf("empty store: %v", err)
 	}
@@ -244,7 +245,7 @@ func TestServicePrincipalStore(t *testing.T) {
 }
 
 func TestServicePrincipalStoreConcurrentSaves(t *testing.T) {
-	s := &ServicePrincipalStore{Path: filepath.Join(t.TempDir(), spStoreFile)}
+	s := &ServicePrincipalStore{Path: filepath.Join(t.TempDir(), "service_principal_entries-go.json")}
 	var wg sync.WaitGroup
 	errs := make(chan error, 20)
 	for i := 0; i < 20; i++ {
@@ -272,10 +273,33 @@ func TestServicePrincipalStoreConcurrentSaves(t *testing.T) {
 
 func TestAADErrorIndentedBody(t *testing.T) {
 	raw := "ClientSecretCredential authentication failed.\nRESPONSE 401\n{\n  \"error\": \"invalid_client\",\n  \"error_description\": \"AADSTS7000215: Invalid client secret provided.\"\n}\n"
-	if got := AADError(errors.New(raw)).Error(); got != "AADSTS7000215: Invalid client secret provided." {
+	if got := AADError(errors.New(raw)).Error(); !strings.HasPrefix(got, "AADSTS7000215: Invalid client secret provided.\nThe error may be caused by passing a service principal certificate with --password.") {
 		t.Errorf("AADError = %q", got)
 	}
 	if got := AADError(errors.New("plain")).Error(); got != "plain" {
 		t.Errorf("AADError = %q", got)
 	}
 }
+
+func TestServicePrincipalSSHCertificate(t *testing.T) {
+	fake := &fakeEntra{}
+	e := BuildServicePrincipalEntry(testTenant, testClientID, "s3cret", "", false, "")
+	cert, err := e.SSHCertificate(context.Background(), testTenant, "https://pas.windows.net/CheckMyAccess/Linux/.default", `{"kty":"RSA"}`, "kid1",
+		confidential.WithHTTPClient(fakeHTTPClient{fake}), confidential.WithInstanceDiscovery(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert != "tok" {
+		t.Errorf("cert = %q", cert)
+	}
+	f := fake.tokenReqs[len(fake.tokenReqs)-1].Form
+	if f.Get("grant_type") != "client_credentials" || f.Get("token_type") != "ssh-cert" || f.Get("req_cnf") != `{"kty":"RSA"}` || f.Get("key_id") != "kid1" || f.Get("client_secret") != "s3cret" {
+		t.Errorf("form = %v", f)
+	}
+}
+
+// fakeHTTPClient adapts fakeEntra to MSAL's HTTP client interface.
+type fakeHTTPClient struct{ f *fakeEntra }
+
+func (c fakeHTTPClient) Do(r *http.Request) (*http.Response, error) { return c.f.Do(r) }
+func (fakeHTTPClient) CloseIdleConnections()                        {}

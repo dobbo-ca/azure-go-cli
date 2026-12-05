@@ -11,25 +11,23 @@ import (
 	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 )
 
-// spStoreFile is our Go-only service principal secret store. Python keeps
-// its own in service_principal_entries.*; we never touch that file.
-const spStoreFile = "service_principal_entries-go.json"
-
 // ServicePrincipalStore persists service principal secrets, like Python's
-// ServicePrincipalStore, as a JSON list in a 0600 file.
+// ServicePrincipalStore, as a JSON list in a 0600 file. It is Go-only: Python
+// keeps its own in service_principal_entries.*, which we never touch.
 type ServicePrincipalStore struct {
 	Path string
 }
 
 // DefaultServicePrincipalStore returns the store in the config dir
-// ($AZURE_CONFIG_DIR, else ~/.azure). It is shared by every AZ_SESSION, like
-// Python's single store: entries are keyed by client ID and tenant.
+// ($AZURE_CONFIG_DIR, else ~/.azure). Like the profile it is per AZ_SESSION
+// (service_principal_entries-go-<session>.json), so a logout or account
+// clear in one session never removes a secret another session signed in with.
 func DefaultServicePrincipalStore() (*ServicePrincipalStore, error) {
-	dir, err := config.Dir()
+	path, err := config.GoFile("service_principal_entries", ".json")
 	if err != nil {
 		return nil, err
 	}
-	return &ServicePrincipalStore{Path: filepath.Join(dir, spStoreFile)}, nil
+	return &ServicePrincipalStore{Path: path}, nil
 }
 
 func (s *ServicePrincipalStore) load() ([]ServicePrincipalEntry, error) {
@@ -54,7 +52,7 @@ func (s *ServicePrincipalStore) save(entries []ServicePrincipalEntry) error {
 	}
 	// Write a fresh 0600 temp file (O_EXCL, so never a planted file or
 	// symlink) then rename, so a crash never leaves a half-written store.
-	f, err := os.CreateTemp(filepath.Dir(s.Path), spStoreFile+".*.tmp")
+	f, err := os.CreateTemp(filepath.Dir(s.Path), filepath.Base(s.Path)+".*.tmp")
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
 )
 
@@ -60,7 +61,11 @@ func IdentityCredential(account config.Subscription, tenant string) (azcore.Toke
 		if account.User.Name == SystemAssignedIdentity {
 			info = MISystemAssigned
 		}
-		return ManagedIdentityCredential(info, azcore.ClientOptions{})
+		cred, err := ManagedIdentityCredential(info, azcore.ClientOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return miCredential{cred: cred, tenant: account.TenantID}, nil
 	}
 	store, err := DefaultServicePrincipalStore()
 	if err != nil {
@@ -71,6 +76,44 @@ func IdentityCredential(account config.Subscription, tenant string) (azcore.Toke
 		return nil, err
 	}
 	return entry.Credential(tenant, azcore.ClientOptions{})
+}
+
+// miCredential applies the managed identity tenant check to a request's
+// TenantID too (aks get-token --tenant-id), not only to the credential's.
+type miCredential struct {
+	cred   azcore.TokenCredential
+	tenant string
+}
+
+func (m miCredential) GetToken(ctx context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	if opts.TenantID != "" && !strings.EqualFold(opts.TenantID, m.tenant) {
+		return azcore.AccessToken{}, fmt.Errorf("For managed identity account, getting access token for non-current tenants is not supported. The specified tenant must be the current tenant %s", m.tenant)
+	}
+	opts.TenantID = ""
+	return m.cred.GetToken(ctx, opts)
+}
+
+// IdentitySSHCertificate gets an Entra SSH certificate when the saved login
+// is a service principal or managed identity; ok is false for a user login.
+// It follows Python's Profile.get_msal_token.
+func IdentitySSHCertificate(ctx context.Context, scope, reqCnf, keyID string) (cert string, ok bool, err error) {
+	account, ok := savedIdentityAccount()
+	if !ok {
+		return "", false, nil
+	}
+	if IsManagedIdentity(account.User) {
+		return "", true, fmt.Errorf("VM SSH currently doesn't support managed identity.")
+	}
+	store, err := DefaultServicePrincipalStore()
+	if err != nil {
+		return "", true, err
+	}
+	entry, err := store.Load(account.User.Name, account.TenantID)
+	if err != nil {
+		return "", true, err
+	}
+	cert, err = entry.SSHCertificate(ctx, account.TenantID, scope, reqCnf, keyID)
+	return cert, true, err
 }
 
 // discoverIdentitySubscriptions lists the subscriptions of an identity

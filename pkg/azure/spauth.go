@@ -2,6 +2,8 @@ package azure
 
 import (
 	"context"
+	"crypto"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
+	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/confidential"
 )
 
 // ServicePrincipalEntry is one service principal login, persisted in our
@@ -67,13 +70,9 @@ func (e ServicePrincipalEntry) Credential(tenant string, opts azcore.ClientOptio
 		return azidentity.NewClientSecretCredential(tenant, e.ClientID, e.ClientSecret,
 			&azidentity.ClientSecretCredentialOptions{ClientOptions: opts, AdditionallyAllowedTenants: anyTenant})
 	case e.Certificate != "":
-		data, err := os.ReadFile(e.Certificate)
+		certs, key, err := e.loadCertificate()
 		if err != nil {
-			return nil, fmt.Errorf("Invalid certificate, please use a valid PEM file. Error detail: %v", err)
-		}
-		certs, key, err := azidentity.ParseCertificates(data, nil)
-		if err != nil {
-			return nil, fmt.Errorf("Invalid certificate, please use a valid PEM file. Error detail: %v", err)
+			return nil, err
 		}
 		return azidentity.NewClientCertificateCredential(tenant, e.ClientID, certs, key,
 			&azidentity.ClientCertificateCredentialOptions{ClientOptions: opts, SendCertificateChain: e.UseCertSNIssuer, AdditionallyAllowedTenants: anyTenant})
@@ -85,6 +84,73 @@ func (e ServicePrincipalEntry) Credential(tenant string, opts azcore.ClientOptio
 	}
 	return nil, fmt.Errorf("service principal %s has no secret, certificate or federated token", e.ClientID)
 }
+
+// loadCertificate reads the certificate file, as Python reads it for every
+// credential it builds.
+func (e ServicePrincipalEntry) loadCertificate() ([]*x509.Certificate, crypto.PrivateKey, error) {
+	data, err := os.ReadFile(e.Certificate)
+	if err != nil {
+		return nil, nil, fmt.Errorf("Invalid certificate, please use a valid PEM file. Error detail: %v", err)
+	}
+	certs, key, err := azidentity.ParseCertificates(data, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("Invalid certificate, please use a valid PEM file. Error detail: %v", err)
+	}
+	return certs, key, nil
+}
+
+// SSHCertificate gets an Entra SSH certificate for this service principal in
+// tenant: a client credentials request carrying token_type=ssh-cert,
+// req_cnf and key_id, as Python's get_msal_token does through
+// acquire_token_for_client(scopes, data=...). azidentity cannot add form
+// fields, so this uses MSAL's confidential client directly.
+func (e ServicePrincipalEntry) SSHCertificate(ctx context.Context, tenant, scope, reqCnf, keyID string, opts ...confidential.Option) (string, error) {
+	var cred confidential.Credential
+	var err error
+	switch {
+	case e.ClientSecret != "":
+		cred, err = confidential.NewCredFromSecret(e.ClientSecret)
+	case e.Certificate != "":
+		certs, key, lerr := e.loadCertificate()
+		if lerr != nil {
+			return "", lerr
+		}
+		cred, err = confidential.NewCredFromCert(certs, key)
+		if e.UseCertSNIssuer {
+			opts = append(opts, confidential.WithX5C())
+		}
+	case e.ClientAssertion != "":
+		assertion := e.ClientAssertion
+		cred = confidential.NewCredFromAssertionCallback(func(context.Context, confidential.AssertionRequestOptions) (string, error) {
+			return assertion, nil
+		})
+	default:
+		return "", fmt.Errorf("service principal %s has no secret, certificate or federated token", e.ClientID)
+	}
+	if err != nil {
+		return "", err
+	}
+	client, err := confidential.New("https://login.microsoftonline.com/"+tenant, e.ClientID, cred, opts...)
+	if err != nil {
+		return "", err
+	}
+	res, err := client.AcquireTokenByCredential(ctx, []string{scope},
+		confidential.WithAuthenticationScheme(sshCertScheme{reqCnf: reqCnf, keyID: keyID}))
+	if err != nil {
+		return "", AADError(err)
+	}
+	return res.AccessToken, nil
+}
+
+// sshCertScheme adds the SSH certificate request fields to a token request.
+type sshCertScheme struct{ reqCnf, keyID string }
+
+func (s sshCertScheme) TokenRequestParams() map[string]string {
+	return map[string]string{"token_type": "ssh-cert", "req_cnf": s.reqCnf, "key_id": s.keyID}
+}
+func (s sshCertScheme) KeyID() string                             { return s.keyID }
+func (sshCertScheme) FormatAccessToken(at string) (string, error) { return at, nil }
+func (sshCertScheme) AccessTokenType() string                     { return "ssh-cert" }
 
 // Managed identity ID types, as stored in user.assignedIdentityInfo
 // (Python's ManagedIdentityAuth).

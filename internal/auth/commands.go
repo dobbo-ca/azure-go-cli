@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cdobbyn/azure-go-cli/pkg/logger"
+	"github.com/cdobbyn/azure-go-cli/pkg/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -82,6 +83,7 @@ func NewLoginCommand() *cobra.Command {
 				return err
 			}
 			o.BrokerMode = brokerMode
+			o.Output = func(v any) error { return output.PrintJSON(cmd, v) }
 			return Login(context.Background(), o)
 		},
 	}
@@ -136,13 +138,16 @@ func scopesWithArgs(scopes []string, scopeSet bool, args []string) ([]string, er
 }
 
 func NewLogoutCommand() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "logout",
 		Aliases: []string{"logoff"},
 		Short:   "Log out from Azure",
-		Long:    "Clear stored Azure credentials and log out",
+		Long:    "Clear stored Azure credentials and log out. With --username naming another service principal, only its saved secrets are removed",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return Logout()
+			username, _ := cmd.Flags().GetString("username")
+			return Logout(username)
 		},
 	}
+	cmd.Flags().StringP("username", "u", "", "Account user; if missing, logout the current active account")
+	return cmd
 }

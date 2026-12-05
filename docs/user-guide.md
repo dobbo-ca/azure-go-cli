@@ -34,7 +34,7 @@ This CLI keeps its state in the config directory: `$AZURE_CONFIG_DIR` if set, el
 |----------|----------------------------|
 | `azureProfile-go.json` | `azureProfile.json` |
 | `msal_token_cache-go.json` (`msal_token_cache-go.bin` on Windows) | `msal_token_cache.json` / `.bin`, `msal_http_cache.bin` |
-| `service_principal_entries-go.json` | `service_principal_entries.json` / `.bin` |
+| `service_principal_entries-go.json` (per `AZ_SESSION`, like the profile) | `service_principal_entries.json` / `.bin` |
 
 Older versions of this CLI wrote `azureProfile.json` and `msal_token_cache.json`. On first run, if `azureProfile-go.json` is missing and `azureProfile.json` holds a profile written by this CLI (it has `authenticationRecord` or `authMode`), it is copied to `azureProfile-go.json`, and in the default sign-in mode `msal_token_cache.json` is copied to `msal_token_cache-go.json`. The originals are left as they are, and an `azureProfile-go.migrated` marker stops the copy from running again after `az logout`. A Python-written profile (one with `installationId`) is not copied; sign in again with `az login`.
 
@@ -156,14 +156,15 @@ az login --identity --resource-id <resource-id>
 
 Notes and limitations:
 
-- The login prints the subscriptions as JSON, as the Python CLI does, and never shows a picker. The default subscription is the `--subscription` match, else the previous default if it is still present, else the first Enabled subscription.
-- A service principal's secret, certificate path or federated token is saved to `service_principal_entries-go.json` in the config directory (mode 0600, shared by all `AZ_SESSION`s) only after a token was acquired with it. The certificate file is read again on every command, so keep it in place. A federated token is saved as given and stops working when it expires; sign in again with a fresh one.
-- `az logout` removes the signed-in service principal's saved secrets. `az account clear` removes all of them.
+- The login prints the subscriptions (only the `--subscription` matches when given) as the Python CLI does, honouring `-o` and `--query`, and never shows a picker. The default subscription is the `--subscription` match, else the previous default if it is still present, else the first Enabled subscription.
+- A service principal's secret, certificate path or federated token is saved to `service_principal_entries-go.json` in the config directory (mode 0600) only after a token was acquired with it. Like the profile, the file is per `AZ_SESSION` (`service_principal_entries-go-<session>.json`), so signing out in one session never signs out another. The certificate file is read again on every command, so keep it in place. A federated token is saved as given and stops working when it expires; sign in again with a fresh one.
+- `az logout` removes the signed-in service principal's saved secrets. `az logout --username <app-id>` for another service principal removes only its secrets and keeps the current login. `az account clear` removes all of them.
+- `az ssh vm` and `az network bastion ssh --auth-type aad` get the SSH certificate as the service principal. With a managed identity they fail with the Python CLI's `VM SSH currently doesn't support managed identity.`
 - `-p` is the client secret only. Use `--certificate` for a certificate, as in the current Python CLI. `--certificate` also accepts a PKCS#12 file without a password.
 - `--tenant` is required with `--service-principal`. A service principal can get tokens for other tenants (`az account get-access-token --tenant`); a managed identity cannot, with the Python CLI's error.
-- `--identity` cannot be combined with `--tenant`, `--password` or `--service-principal`, and takes at most one of `--client-id`, `--object-id` and `--resource-id`. `--username` with `--identity` is an error, as in the Python CLI. It ignores `--subscription` and `--skip-subscription-discovery`, as the Python CLI does. `--allow-no-subscriptions` works with both kinds of login.
+- `--identity` cannot be combined with `--tenant`, `--password` or `--service-principal`, and takes at most one of `--client-id`, `--object-id` and `--resource-id`. `--username` with `--identity` is an error, as in the Python CLI. It ignores `--subscription`, as the Python CLI does, and so cannot use `--skip-subscription-discovery`, which needs `--tenant`. `--allow-no-subscriptions` works with both kinds of login.
 - Tokens are not cached on disk: each command gets a new token from Microsoft Entra or the managed identity endpoint.
-- Cloud Shell's `az login --identity` (Python's `login_in_cloud_shell`) and username and password sign-in for users are not available.
+- Cloud Shell's `az login --identity` (Python's `login_in_cloud_shell`) and username and password sign-in for users are not available. The account list has no `managedByTenants`.
 
 Design: [docs/design/login-service-principal-identity.md](design/login-service-principal-identity.md)
 
