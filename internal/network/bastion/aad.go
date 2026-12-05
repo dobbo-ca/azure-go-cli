@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -78,7 +79,14 @@ func requestSSHCertWithToken(ctx context.Context, scope string, certReq *sshkeys
 		if err != nil {
 			return "", err
 		}
+		// The Python CLI encrypts its cache on Windows, as .bin, unless
+		// core.encrypt_token_cache is off.
 		cacheFile = filepath.Join(dir, "msal_token_cache.json")
+		if bin := filepath.Join(dir, "msal_token_cache.bin"); runtime.GOOS == "windows" {
+			if _, err := os.Stat(bin); err == nil {
+				cacheFile = bin
+			}
+		}
 	} else {
 		var err error
 		if cacheFile, err = config.MSALCachePath(); err != nil {
@@ -571,7 +579,7 @@ func (f *fileCache) Export(ctx context.Context, m cache.Marshaler, h cache.Expor
 }
 
 func (f *fileCache) Replace(ctx context.Context, u cache.Unmarshaler, h cache.ReplaceHints) error {
-	data, err := os.ReadFile(f.path)
+	data, err := config.ReadMSALCache(f.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil // Cache doesn't exist yet, that's okay

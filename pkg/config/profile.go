@@ -96,13 +96,60 @@ func GetConfigPath() (string, error) {
 	return path, nil
 }
 
-// MSALCachePath returns this CLI's MSAL token cache path,
-// msal_token_cache-go.json (or msal_token_cache-go-<AZ_SESSION>.json) in Dir.
+// MSALCachePath returns this CLI's MSAL token cache path in Dir:
+// msal_token_cache-go.json (or msal_token_cache-go-<AZ_SESSION>.json), and
+// .bin instead of .json on Windows, where the cache is DPAPI-encrypted.
 func MSALCachePath() (string, error) {
 	if _, err := GetConfigPath(); err != nil { // runs the one-time migration
 		return "", err
 	}
-	return goFile("msal_token_cache", ".json")
+	path, err := goFile("msal_token_cache", msalCacheExt)
+	if err != nil {
+		return "", err
+	}
+	if msalCacheExt != ".json" {
+		encryptPlainCache(path)
+	}
+	return path, nil
+}
+
+// encryptPlainCache moves a plaintext msal_token_cache-go*.json, written by
+// an earlier version, to the encrypted path, unless that already exists.
+// Best effort; a failure means a fresh az login.
+func encryptPlainCache(path string) {
+	plain := strings.TrimSuffix(path, msalCacheExt) + ".json"
+	data, err := os.ReadFile(plain)
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if WriteMSALCache(path, data) != nil {
+			return
+		}
+	}
+	_ = os.Remove(plain)
+}
+
+// ReadMSALCache reads an MSAL token cache file. A .bin file is
+// DPAPI-encrypted, like the Python Azure CLI's msal_token_cache.bin.
+func ReadMSALCache(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil || filepath.Ext(path) != ".bin" {
+		return data, err
+	}
+	return unprotect(data)
+}
+
+// WriteMSALCache writes an MSAL token cache file atomically, encrypted with
+// DPAPI when its extension is .bin.
+func WriteMSALCache(path string, data []byte) error {
+	if filepath.Ext(path) == ".bin" {
+		var err error
+		if data, err = protect(data); err != nil {
+			return err
+		}
+	}
+	return WriteFileAtomic(path, data)
 }
 
 // migrateLegacy copies a profile and token cache written by older versions
@@ -144,11 +191,11 @@ func migrateLegacy(profilePath string) {
 	// the legacy cache file is the Python CLI's own.
 	if !hasMode {
 		legacyCache, err1 := sessionFile("msal_token_cache", ".json")
-		goCache, err2 := goFile("msal_token_cache", ".json")
+		goCache, err2 := goFile("msal_token_cache", msalCacheExt)
 		if err1 == nil && err2 == nil {
 			if _, err := os.Stat(goCache); os.IsNotExist(err) {
 				if cacheData, err := os.ReadFile(legacyCache); err == nil {
-					_ = WriteFileAtomic(goCache, cacheData)
+					_ = WriteMSALCache(goCache, cacheData)
 				}
 			}
 		}

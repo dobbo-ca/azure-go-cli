@@ -10,7 +10,8 @@ import (
 
 // GetSharedMSALCache returns this CLI's file-based MSAL cache, so all
 // credentials (base and tenant-specific) share one token cache. The file is
-// config.MSALCachePath: msal_token_cache-go.json, or a per-AZ_SESSION file.
+// config.MSALCachePath: msal_token_cache-go.json (.bin, DPAPI-encrypted, on
+// Windows), or a per-AZ_SESSION file.
 func GetSharedMSALCache() (cache.ExportReplace, error) {
 	path, err := config.MSALCachePath()
 	if err != nil {
@@ -25,7 +26,7 @@ type fileMSALCache struct {
 }
 
 func (f *fileMSALCache) Replace(ctx context.Context, cache cache.Unmarshaler, hints cache.ReplaceHints) error {
-	data, err := os.ReadFile(f.path)
+	data, err := config.ReadMSALCache(f.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil // No cache file yet, that's OK
@@ -42,5 +43,5 @@ func (f *fileMSALCache) Export(ctx context.Context, cache cache.Marshaler, hints
 		return err
 	}
 
-	return config.WriteFileAtomic(f.path, data)
+	return config.WriteMSALCache(f.path, data)
 }
