@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -218,7 +219,7 @@ func TestServicePrincipalStore(t *testing.T) {
 	must(s.Save(ServicePrincipalEntry{ClientID: "c1", Tenant: "t1", ClientSecret: "new"}))
 	must(s.Save(ServicePrincipalEntry{ClientID: "c2", Tenant: "t1", ClientAssertion: "a"}))
 
-	if fi, err := os.Stat(s.Path); err != nil || fi.Mode().Perm() != 0600 {
+	if fi, err := os.Stat(s.Path); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0600 {
 		t.Fatalf("store mode: %v %v", fi.Mode(), err)
 	}
 	if e, err := s.Load("c1", "t1"); err != nil || e.ClientSecret != "new" {

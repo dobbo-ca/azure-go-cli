@@ -111,7 +111,10 @@ func TestLoginServicePrincipal(t *testing.T) {
 			t.Errorf("%s isDefault = %v", s.Name, s.IsDefault)
 		}
 	}
-	store := &azure.ServicePrincipalStore{Path: filepath.Join(dir, "service_principal_entries-go.json")}
+	store, err := azure.DefaultServicePrincipalStore()
+	if err != nil || filepath.Dir(store.Path) != dir {
+		t.Fatalf("store %v in %s, %v", store, dir, err)
+	}
 	e, err := store.Load(idApp, idTenant)
 	if err != nil || e.ClientSecret != "s3cret" {
 		t.Fatalf("stored entry = %+v, %v", e, err)
@@ -179,13 +182,14 @@ func TestLoginServicePrincipalSubscriptionOutput(t *testing.T) {
 }
 
 func TestLoginServicePrincipalFailureKeepsState(t *testing.T) {
-	dir, stdout := identityEnv(t, staticCred{err: errors.New("AADSTS7000215: Invalid client secret provided.")}, testSubs())
+	_, stdout := identityEnv(t, staticCred{err: errors.New("AADSTS7000215: Invalid client secret provided.")}, testSubs())
 	err := Login(context.Background(), LoginOptions{ServicePrincipal: true, Username: idApp, Password: "bad", Tenant: idTenant})
 	stdout()
 	if err == nil || !strings.Contains(err.Error(), "AADSTS7000215") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "service_principal_entries-go.json")); !os.IsNotExist(err) {
+	store, _ := azure.DefaultServicePrincipalStore()
+	if _, err := os.Stat(store.Path); !os.IsNotExist(err) {
 		t.Error("secret persisted after a failed token request")
 	}
 }

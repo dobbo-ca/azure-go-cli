@@ -19,11 +19,12 @@ type ServicePrincipalStore struct {
 }
 
 // DefaultServicePrincipalStore returns the store in the config dir
-// ($AZURE_CONFIG_DIR, else ~/.azure). Like the profile it is per AZ_SESSION
-// (service_principal_entries-go-<session>.json), so a logout or account
-// clear in one session never removes a secret another session signed in with.
+// ($AZURE_CONFIG_DIR, else ~/.azure): service_principal_entries-go.json, or
+// .bin (DPAPI-encrypted) on Windows. Like the profile it is per AZ_SESSION,
+// so a logout or account clear in one session never removes a secret another
+// session signed in with.
 func DefaultServicePrincipalStore() (*ServicePrincipalStore, error) {
-	path, err := config.GoFile("service_principal_entries", ".json")
+	path, err := config.SecretFile("service_principal_entries")
 	if err != nil {
 		return nil, err
 	}
@@ -31,7 +32,7 @@ func DefaultServicePrincipalStore() (*ServicePrincipalStore, error) {
 }
 
 func (s *ServicePrincipalStore) load() ([]ServicePrincipalEntry, error) {
-	data, err := os.ReadFile(s.Path)
+	data, err := config.ReadMSALCache(s.Path)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -45,28 +46,14 @@ func (s *ServicePrincipalStore) load() ([]ServicePrincipalEntry, error) {
 	return entries, nil
 }
 
+// save writes the entries atomically with mode 0600 (an O_EXCL temp file
+// and a rename), encrypted on Windows.
 func (s *ServicePrincipalStore) save(entries []ServicePrincipalEntry) error {
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
 	}
-	// Write a fresh 0600 temp file (O_EXCL, so never a planted file or
-	// symlink) then rename, so a crash never leaves a half-written store.
-	f, err := os.CreateTemp(filepath.Dir(s.Path), filepath.Base(s.Path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(data)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(f.Name(), s.Path)
-	}
-	if werr != nil {
-		os.Remove(f.Name())
-	}
-	return werr
+	return config.WriteMSALCache(s.Path, data)
 }
 
 // lock serialises read-modify-write across processes (Python wraps the

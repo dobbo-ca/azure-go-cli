@@ -74,10 +74,11 @@ func goFile(base, ext string) (string, error) {
 	return sessionFile(base+"-go", ext)
 }
 
-// GoFile returns <Dir>/<base>-go[-<AZ_SESSION>]<ext>, for state kept per
-// session next to the profile.
-func GoFile(base, ext string) (string, error) {
-	return goFile(base, ext)
+// SecretFile returns <Dir>/<base>-go[-<AZ_SESSION>] with the token cache's
+// extension: .bin on Windows, where ReadMSALCache and WriteMSALCache encrypt
+// it with DPAPI, else .json. Python keeps its secret files the same way.
+func SecretFile(base string) (string, error) {
+	return goFile(base, msalCacheExt)
 }
 
 // sessionFile returns <Dir>/<base>[-<session>]<ext>, where session is

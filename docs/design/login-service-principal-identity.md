@@ -35,8 +35,6 @@ fails with "no authentication record found" (`pkg/azure/multicred.go`).
   `--skip-subscription-discovery`, username/password user login (deprecated in Python).
 - Persistent on-disk caching of SP/MI access tokens. Each process asks Entra/IMDS once
   per scope (azidentity caches in memory for the process).
-- Encryption of the secret store (Python encrypts only on Windows; we match its
-  plain-text behaviour on other platforms everywhere, with 0600).
 
 ## Anti-goals
 
@@ -107,9 +105,10 @@ routed by `user.name` alone, like Python, so a missing `assignedIdentityInfo` st
 - `pkg/azure/spstore.go`: `ServicePrincipalStore` over
   `service_principal_entries-go.json` in `config.Dir()`: `Load(clientID, tenant)`,
   `Save(entry)` (replace by client+tenant), `Remove(clientID)`, `Clear()`. File 0600,
-  dir 0700, written with an O_EXCL temp file and rename. Writes hold a lock file, like
+  dir 0700, written with an O_EXCL temp file and rename (`config.WriteMSALCache`),
+  and, like Python's, DPAPI-encrypted as `.bin` on Windows (`config.SecretFile`). Writes hold a lock file, like
   Python's `CrossPlatLock`, so parallel CI logins sharing a config dir keep all
-  entries. The file is per `AZ_SESSION` (`config.GoFile`), like the profile: Python
+  entries. The file is per `AZ_SESSION` (`config.SecretFile`), like the profile: Python
   has one store, but a shared one would let a logout in one session delete the secret
   another session still signs in with.
 - `pkg/azure/identity.go`: `IdentityCredential` (routing above; the managed identity
