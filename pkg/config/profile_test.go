@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -211,7 +212,8 @@ func TestWriteFileAtomic(t *testing.T) {
 			t.Fatalf("got %q", got)
 		}
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0600 {
+	// Windows has no Unix permission bits; Go reports 0666 there.
+	if fi, _ := os.Stat(path); runtime.GOOS != "windows" && fi.Mode().Perm() != 0600 {
 		t.Fatalf("mode %v", fi.Mode().Perm())
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
