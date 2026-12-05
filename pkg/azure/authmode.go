@@ -85,6 +85,14 @@ func BaseCredential() (azcore.TokenCredential, error) {
 // Azure CLI credential scoped to that tenant in azure-cli mode, otherwise the
 // MSAL silent credential built from the authentication record.
 func TenantCredential(tenantID string, authRecord azidentity.AuthenticationRecord) (azcore.TokenCredential, error) {
+	// A service principal or managed identity login has no user account:
+	// every token comes from its own credential. Login overrides the mode
+	// (SetAuthMode) only for user sign-ins, after clearing the profile.
+	if currentAuthMode == "" {
+		if account, ok := savedIdentityAccount(); ok {
+			return IdentityCredential(account, tenantID)
+		}
+	}
 	switch authMode() {
 	case AuthModeAzureCLI:
 		if err := checkAzureCLIOnPath(); err != nil {

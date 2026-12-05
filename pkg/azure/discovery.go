@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -257,6 +258,9 @@ func DiscoverAllSubscriptionsFromCache(ctx context.Context) ([]TenantInfo, error
 		return nil, fmt.Errorf("not authenticated. Please run 'az login' first: %w", err)
 	}
 
+	if account, ok := identityAccount(profile); ok {
+		return discoverIdentitySubscriptions(ctx, account)
+	}
 	if profile.AuthMode != AuthModeAzureCLI && profile.AuthenticationRecord == nil {
 		return nil, fmt.Errorf("no authentication record found. Please run 'az login'")
 	}
@@ -420,6 +424,12 @@ func NeedsInteractiveAuth(err error) bool {
 // AuthenticateForTenant performs interactive browser authentication targeting a specific tenant
 // Used when a tenant requires MFA that wasn't satisfied by the initial login
 func AuthenticateForTenant(ctx context.Context, tenantID string) (azcore.TokenCredential, error) {
+	// A service principal or managed identity never signs in interactively.
+	if currentAuthMode == "" {
+		if account, ok := savedIdentityAccount(); ok {
+			return IdentityCredential(account, tenantID)
+		}
+	}
 	// In azure-cli mode there's no MSAL browser flow to fall back to - MFA is
 	// handled by the Python Azure CLI's own login. Retry through the same
 	// tenant-scoped Azure CLI credential; if the tenant still needs sign-in,
@@ -499,6 +509,8 @@ func DiscoverTenantSubscriptions(ctx context.Context, tenantID string, cred azco
 				TenantID:        tenantID,
 				EnvironmentName: "AzureCloud",
 				IsDefault:       false,
+				// ARM's tenantId is the home tenant (Python's _attach_token_tenant).
+				HomeTenantID: GetStringValue(sub.TenantID),
 			})
 		}
 	}
@@ -524,6 +536,7 @@ func GetSubscription(ctx context.Context, tenantID, subscriptionID string, cred 
 		Name:            GetStringValue(res.DisplayName),
 		TenantID:        tenantID,
 		EnvironmentName: "AzureCloud",
+		HomeTenantID:    GetStringValue(res.TenantID),
 	}
 	if res.State != nil {
 		sub.State = string(*res.State)
@@ -531,14 +544,34 @@ func GetSubscription(ctx context.Context, tenantID, subscriptionID string, cred 
 	return sub, nil
 }
 
+var aadErrorBody = regexp.MustCompile(`\{\s*"error"`)
+
+// AADError returns Entra's error_description for a failed token request, as
+// Python's check_result shows it, or err unchanged when it has none.
+// For AADSTS7000215 it adds Python's PASSWORD_CERTIFICATE_WARNING.
+func AADError(err error) error {
+	desc := aadErrorDescription(err)
+	if desc == "" {
+		return err
+	}
+	if strings.HasPrefix(desc, "AADSTS7000215") {
+		desc += "\nThe error may be caused by passing a service principal certificate with --password. " +
+			"Please note that --password no longer accepts a service principal certificate. " +
+			"To pass a service principal certificate, use --certificate instead."
+	}
+	return errors.New(desc)
+}
+
 // aadErrorDescription extracts the error_description from the JSON body that
-// MSAL embeds in a failed token request's error text, or "" if there is none.
+// MSAL (compact) or azidentity (indented) embeds in a failed token request's
+// error text, or "" if there is none.
 func aadErrorDescription(err error) string {
 	s := err.Error()
-	i := strings.Index(s, `{"error"`)
-	if i < 0 {
+	loc := aadErrorBody.FindStringIndex(s)
+	if loc == nil {
 		return ""
 	}
+	i := loc[0]
 	var body struct {
 		Description string `json:"error_description"`
 	}
