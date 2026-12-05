@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/cdobbyn/azure-go-cli/pkg/config"
 	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 )
 
@@ -21,16 +22,12 @@ type ServicePrincipalStore struct {
 }
 
 // DefaultServicePrincipalStore returns the store in the config dir
-// ($AZURE_CONFIG_DIR, else ~/.azure).
-// ponytail: own dir lookup until the Go-only-files PR's config dir helper lands.
+// ($AZURE_CONFIG_DIR, else ~/.azure). It is shared by every AZ_SESSION, like
+// Python's single store: entries are keyed by client ID and tenant.
 func DefaultServicePrincipalStore() (*ServicePrincipalStore, error) {
-	dir := os.Getenv("AZURE_CONFIG_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, err
-		}
-		dir = filepath.Join(home, ".azure")
+	dir, err := config.Dir()
+	if err != nil {
+		return nil, err
 	}
 	return &ServicePrincipalStore{Path: filepath.Join(dir, spStoreFile)}, nil
 }

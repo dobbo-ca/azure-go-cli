@@ -1,6 +1,6 @@
 # Design: service principal and managed identity login
 
-Status: draft (auth-parity, phase 1). Reference: Python azure-cli `main` at 2026-12-01
+Status: implemented. Reference: Python azure-cli `main` at 2026-12-01
 (`_profile.py`, `auth/identity.py`, `auth/msal_credentials.py`,
 `command_modules/profile/{__init__.py,custom.py}`).
 
@@ -74,14 +74,19 @@ az login --service-principal ...            az login --identity ...
   profile: user{name,type=servicePrincipal,[assignedIdentityInfo|useCertSNIssuerAuth]}
 ```
 
-Token routing (`GetCredentialWithTenantSupport`, phase 2): load profile, take the
-default subscription's `user`:
+Token routing lives in `azure.TenantCredential`, the one function every credential
+path goes through (`GetCredential`, `GetCredentialForSubscription`, account
+list/set discovery, `get-access-token --tenant`, `aks get-token`). Outside a user
+sign-in (no `SetAuthMode` override), it loads the profile and takes the default
+subscription's `user` (one login owns the whole profile, so all entries share it):
 
 - `type == "servicePrincipal"` and `name` is `systemAssignedIdentity` /
   `userAssignedIdentity` -> managed identity credential from `assignedIdentityInfo`.
 - `type == "servicePrincipal"` otherwise -> load entry from the SP store by
   (clientId, tenant) with Python's fallback to the first entry for that client id
-  (warning text from `ServicePrincipalStore.load_entry`), build the SP credential.
+  (warning text from `ServicePrincipalStore.load_entry`), build the SP credential. SP
+  credentials allow any tenant in `TokenRequestOptions.TenantID`
+  (`aks get-token --tenant-id`), as Python builds one for any requested tenant.
 - else -> existing user path.
 
 Cross-tenant requests for an SP use the same entry with the requested tenant (Python
@@ -94,21 +99,32 @@ routed by `user.name` alone, like Python, so a missing `assignedIdentityInfo` st
 
 ### Parts
 
-- `pkg/azure/spauth.go` (phase 1): `ServicePrincipalEntry` (JSON keys match Python:
-  `client_id`, `tenant`, `client_secret`, `certificate`, `use_cert_sn_issuer`,
-  `client_assertion`), `BuildServicePrincipalEntry`, `(*ServicePrincipalEntry).Credential`,
-  managed-identity `ParseManagedIdentityIDs`, `ManagedIdentityCredential`, and
-  `TenantFromAccessToken` (unverified JWT `tid`).
-- `pkg/azure/spstore.go` (phase 1): `ServicePrincipalStore` over
-  `service_principal_entries-go.json` in the config dir: `Load(clientID, tenant)`,
+- `pkg/azure/spauth.go`: `ServicePrincipalEntry` (JSON keys match Python: `client_id`,
+  `tenant`, `client_secret`, `certificate`, `use_cert_sn_issuer`, `client_assertion`),
+  `BuildServicePrincipalEntry`, `ServicePrincipalEntry.Credential`,
+  `ParseManagedIdentityIDs`, `ManagedIdentityCredential`, and `TenantFromAccessToken`
+  (unverified JWT `tid`).
+- `pkg/azure/spstore.go`: `ServicePrincipalStore` over
+  `service_principal_entries-go.json` in `config.Dir()`: `Load(clientID, tenant)`,
   `Save(entry)` (replace by client+tenant), `Remove(clientID)`, `Clear()`. File 0600,
   dir 0700, written with an O_EXCL temp file and rename. Writes hold a lock file, like
-  Python's `CrossPlatLock`, so parallel CI logins sharing a config dir keep all entries. The store path follows the Go-only-files PR's config dir helper.
-- `internal/auth/login.go` (phase 2): flags, quick checks, SP and MI login paths, and
-  subscription discovery in one tenant with the new credential.
-- `pkg/azure/multicred.go` (phase 2): routing above.
-- `internal/auth/logout.go`, `account clear` (phase 2): remove store entries.
-- `docs/user-guide.md` (phase 2): login section.
+  Python's `CrossPlatLock`, so parallel CI logins sharing a config dir keep all
+  entries. One store for every `AZ_SESSION`, like Python's single store.
+- `pkg/azure/identity.go`: `IdentityCredential` (routing above) and the identity path
+  of `DiscoverAllSubscriptionsFromCache`, which lists only the account's tenant and
+  keeps the `user` on every subscription so `az account set` does not drop it.
+- `pkg/config/profile.go`: `User.AssignedIdentityInfo`, `User.UseCertSNIssuerAuth`.
+- `internal/auth/login_identity.go`: Python's quick argument checks (run first in
+  `Login`), and the SP and MI login. The old profile is replaced only after the token
+  and subscription lookup succeed. `--subscription`, `--skip-subscription-discovery`
+  and `--allow-no-subscriptions` follow Python's `Profile.login`; MI ignores the first
+  two, like `login_with_managed_identity`. The output is Python's: the subscription
+  list as JSON, `environmentName` renamed to `cloudName`.
+- `internal/auth/logout.go`: removes the current account's entries
+  (`logout_service_principal`) before the profile. `az account clear` deletes the
+  store (`logout_all_service_principal`).
+- Token errors from Entra are shown as their `error_description`, as Python's
+  `check_result` does (`azure.AADError`).
 
 ### Python behaviours matched
 
@@ -129,9 +145,8 @@ routed by `user.name` alone, like Python, so a missing `assignedIdentityInfo` st
 - `--certificate` also accepts a password-less PKCS#12 file (azidentity
   `ParseCertificates`). Python accepts only PEM.
 
-## Left to the builder
+## Not done
 
-- Exact subscription discovery call for a single tenant (reuse
-  `azure.DiscoverTenantSubscriptions`).
-- `--allow-no-subscriptions` is out of scope unless the login-rework PR adds it; if it
-  does, SP/MI honour it with Python's tenant-level account.
+- Cloud Shell login, and Python's deprecated username/password user login.
+- `--use-cert-sn-issuer` with `x5c` is not exercised against a live tenant; the unit
+  test checks that the header is present only when the flag is set.

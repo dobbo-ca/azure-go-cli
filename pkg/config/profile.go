@@ -45,6 +45,13 @@ type Subscription struct {
 type User struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// AssignedIdentityInfo is set for managed identity logins: "MSI", or
+	// "MSIClient-<id>", "MSIObject-<id>", "MSIResource-<id>" (Python's
+	// assignedIdentityInfo).
+	AssignedIdentityInfo string `json:"assignedIdentityInfo,omitempty"`
+	// UseCertSNIssuerAuth is set for a service principal that signed in with
+	// --use-cert-sn-issuer.
+	UseCertSNIssuerAuth bool `json:"useCertSNIssuerAuth,omitempty"`
 }
 
 // Dir returns the config directory: $AZURE_CONFIG_DIR if set, else ~/.azure,

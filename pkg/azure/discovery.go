@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -257,6 +258,9 @@ func DiscoverAllSubscriptionsFromCache(ctx context.Context) ([]TenantInfo, error
 		return nil, fmt.Errorf("not authenticated. Please run 'az login' first: %w", err)
 	}
 
+	if account, ok := identityAccount(profile); ok {
+		return discoverIdentitySubscriptions(ctx, account)
+	}
 	if profile.AuthMode != AuthModeAzureCLI && profile.AuthenticationRecord == nil {
 		return nil, fmt.Errorf("no authentication record found. Please run 'az login'")
 	}
@@ -531,14 +535,27 @@ func GetSubscription(ctx context.Context, tenantID, subscriptionID string, cred 
 	return sub, nil
 }
 
+var aadErrorBody = regexp.MustCompile(`\{\s*"error"`)
+
+// AADError returns Entra's error_description for a failed token request, as
+// Python's check_result shows it, or err unchanged when it has none.
+func AADError(err error) error {
+	if desc := aadErrorDescription(err); desc != "" {
+		return errors.New(desc)
+	}
+	return err
+}
+
 // aadErrorDescription extracts the error_description from the JSON body that
-// MSAL embeds in a failed token request's error text, or "" if there is none.
+// MSAL (compact) or azidentity (indented) embeds in a failed token request's
+// error text, or "" if there is none.
 func aadErrorDescription(err error) string {
 	s := err.Error()
-	i := strings.Index(s, `{"error"`)
-	if i < 0 {
+	loc := aadErrorBody.FindStringIndex(s)
+	if loc == nil {
 		return ""
 	}
+	i := loc[0]
 	var body struct {
 		Description string `json:"error_description"`
 	}

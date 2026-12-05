@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -266,5 +267,15 @@ func TestServicePrincipalStoreConcurrentSaves(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(s.Path + "*"); len(left) != 1 {
 		t.Errorf("leftover temp or lock files: %v", left)
+	}
+}
+
+func TestAADErrorIndentedBody(t *testing.T) {
+	raw := "ClientSecretCredential authentication failed.\nRESPONSE 401\n{\n  \"error\": \"invalid_client\",\n  \"error_description\": \"AADSTS7000215: Invalid client secret provided.\"\n}\n"
+	if got := AADError(errors.New(raw)).Error(); got != "AADSTS7000215: Invalid client secret provided." {
+		t.Errorf("AADError = %q", got)
+	}
+	if got := AADError(errors.New("plain")).Error(); got != "plain" {
+		t.Errorf("AADError = %q", got)
 	}
 }

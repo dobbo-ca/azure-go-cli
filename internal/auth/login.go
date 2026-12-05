@@ -55,9 +55,27 @@ type LoginOptions struct {
 	ClaimsChallenge           string
 	SkipSubscriptionDiscovery bool
 	AllowNoSubscriptions      bool
+
+	// Service principal (--service-principal): Username is the app ID,
+	// Password the client secret.
+	ServicePrincipal bool
+	Username         string
+	Password         string
+	Certificate      string
+	UseCertSNIssuer  bool
+	FederatedToken   string
+
+	// Managed identity (--identity), with at most one of the IDs.
+	Identity   bool
+	ClientID   string
+	ObjectID   string
+	ResourceID string
 }
 
 func Login(ctx context.Context, o LoginOptions) error {
+	if err := checkLoginArgs(o); err != nil {
+		return err
+	}
 	if o.SkipSubscriptionDiscovery && o.Tenant == "" {
 		return fmt.Errorf("usage error: '--skip-subscription-discovery' requires '--tenant'")
 	}
@@ -81,6 +99,10 @@ func Login(ctx context.Context, o LoginOptions) error {
 			return err
 		}
 		tenant = resolved
+	}
+
+	if o.ServicePrincipal || o.Identity {
+		return loginIdentity(ctx, o, tenant)
 	}
 
 	if os.Getenv("ACC_CLOUD") != "" {

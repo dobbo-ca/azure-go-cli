@@ -24,7 +24,20 @@ listed. A tenant domain is resolved to its tenant ID.
 
 When stdin or stdout is not a terminal, no picker is shown: the default is the
 --subscription match, else the previous default subscription if it is still
-present, else the first Enabled subscription.`
+present, else the first Enabled subscription.
+
+With --service-principal, sign in as an app: -u is its client ID, --tenant is
+required, and the credential is -p (a client secret), --certificate (a PEM
+file with the key and certificate) or --federated-token (an OIDC token, e.g.
+from GitHub Actions). The secret is kept in service_principal_entries-go.json
+in the config dir (mode 0600) after a token is acquired with it.
+
+With --identity (-i), sign in with the managed identity of the Azure resource
+this runs on: system-assigned, or user-assigned with one of --client-id,
+--object-id or --resource-id.
+
+Service principal and managed identity logins print the subscriptions as JSON,
+as Python's az login does, and never show a picker.`
 
 func NewLoginCommand() *cobra.Command {
 	cmd := &cobra.Command{
@@ -53,6 +66,16 @@ func NewLoginCommand() *cobra.Command {
 			o.ClaimsChallenge, _ = cmd.Flags().GetString("claims-challenge")
 			o.SkipSubscriptionDiscovery, _ = cmd.Flags().GetBool("skip-subscription-discovery")
 			o.AllowNoSubscriptions, _ = cmd.Flags().GetBool("allow-no-subscriptions")
+			o.ServicePrincipal, _ = cmd.Flags().GetBool("service-principal")
+			o.Username, _ = cmd.Flags().GetString("username")
+			o.Password, _ = cmd.Flags().GetString("password")
+			o.Certificate, _ = cmd.Flags().GetString("certificate")
+			o.UseCertSNIssuer, _ = cmd.Flags().GetBool("use-cert-sn-issuer")
+			o.FederatedToken, _ = cmd.Flags().GetString("federated-token")
+			o.Identity, _ = cmd.Flags().GetBool("identity")
+			o.ClientID, _ = cmd.Flags().GetString("client-id")
+			o.ObjectID, _ = cmd.Flags().GetString("object-id")
+			o.ResourceID, _ = cmd.Flags().GetString("resource-id")
 			brokerFlag, _ := cmd.Flags().GetString("broker")
 			brokerMode, err := resolveBrokerMode(brokerFlag, os.Getenv(brokerEnvVar), brokerConfigValue())
 			if err != nil {
@@ -75,6 +98,16 @@ func NewLoginCommand() *cobra.Command {
 	cmd.Flags().Bool("use-azure-cli", false, "Borrow tokens from the Python Azure CLI (az) instead of signing in directly - satisfies device-based Conditional Access via its WAM broker on Windows")
 	cmd.Flags().String("broker", "", "Windows WAM broker use: auto (WAM, browser retry if it fails), always (WAM only, no browser fallback), never (browser only). Default: auto, or never if "+brokerEnvVar+"=false or [core] enable_broker_on_windows=false in the config file")
 	cmd.Flags().Bool("use-device-code", false, "Use device code flow. Also used when no browser can open, e.g. over SSH on Linux, in Codespaces or in Cloud Shell")
+	cmd.Flags().StringP("username", "u", "", "User name or service principal client ID")
+	cmd.Flags().StringP("password", "p", "", "Service principal secret. Will prompt if not given")
+	cmd.Flags().Bool("service-principal", false, "Log in with a service principal")
+	cmd.Flags().String("certificate", "", "PEM file with key and public certificate")
+	cmd.Flags().Bool("use-cert-sn-issuer", false, "Use Subject Name + Issuer (SN+I) authentication in order to support automatic certificate rolls")
+	cmd.Flags().String("federated-token", "", "Federated token that can be used for OIDC token exchange")
+	cmd.Flags().BoolP("identity", "i", false, "Log in using managed identity")
+	cmd.Flags().String("client-id", "", "Client ID of the user-assigned managed identity")
+	cmd.Flags().String("object-id", "", "Object ID of the user-assigned managed identity")
+	cmd.Flags().String("resource-id", "", "Resource ID of the user-assigned managed identity")
 	cmd.MarkFlagsMutuallyExclusive("use-azure-cli", "use-device-code")
 	cmd.MarkFlagsMutuallyExclusive("use-azure-cli", "scope")
 	cmd.MarkFlagsMutuallyExclusive("use-azure-cli", "claims-challenge")

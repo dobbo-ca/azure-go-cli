@@ -10,6 +10,7 @@ Each section links to a design document in [`docs/design/`](design/) that explai
   - [Config directory and files](#config-directory-and-files)
   - [Parallel sign-ins with AZ_SESSION](#parallel-sign-ins-with-az_session)
   - [Tenant-first login](#tenant-first-login)
+  - [Service principal and managed identity login](#service-principal-and-managed-identity-login)
   - [Reusing the Python CLI sign-in (--use-azure-cli)](#reusing-the-python-cli-sign-in---use-azure-cli)
   - [Windows WAM broker](#windows-wam-broker)
 - Kubernetes (AKS)
@@ -33,7 +34,7 @@ This CLI keeps its state in the config directory: `$AZURE_CONFIG_DIR` if set, el
 |----------|----------------------------|
 | `azureProfile-go.json` | `azureProfile.json` |
 | `msal_token_cache-go.json` (`msal_token_cache-go.bin` on Windows) | `msal_token_cache.json` / `.bin`, `msal_http_cache.bin` |
-| | `service_principal_entries.json` / `.bin` |
+| `service_principal_entries-go.json` | `service_principal_entries.json` / `.bin` |
 
 Older versions of this CLI wrote `azureProfile.json` and `msal_token_cache.json`. On first run, if `azureProfile-go.json` is missing and `azureProfile.json` holds a profile written by this CLI (it has `authenticationRecord` or `authMode`), it is copied to `azureProfile-go.json`, and in the default sign-in mode `msal_token_cache.json` is copied to `msal_token_cache-go.json`. The originals are left as they are, and an `azureProfile-go.migrated` marker stops the copy from running again after `az logout`. A Python-written profile (one with `installationId`) is not copied; sign in again with `az login`.
 
@@ -127,9 +128,44 @@ Notes and limitations:
 - The device code flow is used without `--use-device-code` on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, in GitHub Codespaces (`CODESPACES=true`) and in Azure Cloud Shell (`ACC_CLOUD` set).
 - `--claims-challenge` is sent with the sign-in, through the browser, the device code flow, or the WAM broker.
 - The WAM broker can be turned off with `--broker never`, `AZURE_CORE_ENABLE_BROKER_ON_WINDOWS=false`, or `az config set core.enable_broker_on_windows=false` (read from `$AZURE_CONFIG_DIR/config`, default `~/.azure/config`), in that order of precedence.
-- Python's service principal and managed identity login options are not available.
 
 Design: [docs/design/login-tenant-selection.md](design/login-tenant-selection.md)
+
+## Service principal and managed identity login
+
+Sign in without a user, for CI pipelines and for code that runs on Azure. The flags, errors and output are the Python CLI's.
+
+```bash
+# Service principal with a client secret (-p prompts on a terminal if omitted)
+az login --service-principal -u <app-id> -p <secret> --tenant <tenant>
+
+# Service principal with a certificate (PEM file with the private key and the certificate)
+az login --service-principal -u <app-id> --certificate ~/sp.pem --tenant <tenant>
+# ... and send the certificate (x5c) for Subject Name + Issuer authentication
+az login --service-principal -u <app-id> --certificate ~/sp.pem --use-cert-sn-issuer --tenant <tenant>
+
+# Workload identity federation (OIDC), e.g. in GitHub Actions
+az login --service-principal -u <app-id> --federated-token "$ID_TOKEN" --tenant <tenant>
+
+# Managed identity: system-assigned, or user-assigned by one of its IDs
+az login --identity
+az login --identity --client-id <client-id>
+az login --identity --object-id <object-id>
+az login --identity --resource-id <resource-id>
+```
+
+Notes and limitations:
+
+- The login prints the subscriptions as JSON, as the Python CLI does, and never shows a picker. The default subscription is the `--subscription` match, else the previous default if it is still present, else the first Enabled subscription.
+- A service principal's secret, certificate path or federated token is saved to `service_principal_entries-go.json` in the config directory (mode 0600, shared by all `AZ_SESSION`s) only after a token was acquired with it. The certificate file is read again on every command, so keep it in place. A federated token is saved as given and stops working when it expires; sign in again with a fresh one.
+- `az logout` removes the signed-in service principal's saved secrets. `az account clear` removes all of them.
+- `-p` is the client secret only. Use `--certificate` for a certificate, as in the current Python CLI. `--certificate` also accepts a PKCS#12 file without a password.
+- `--tenant` is required with `--service-principal`. A service principal can get tokens for other tenants (`az account get-access-token --tenant`); a managed identity cannot, with the Python CLI's error.
+- `--identity` cannot be combined with `--tenant`, `--password` or `--service-principal`, and takes at most one of `--client-id`, `--object-id` and `--resource-id`. `--username` with `--identity` is an error, as in the Python CLI. It ignores `--subscription` and `--skip-subscription-discovery`, as the Python CLI does. `--allow-no-subscriptions` works with both kinds of login.
+- Tokens are not cached on disk: each command gets a new token from Microsoft Entra or the managed identity endpoint.
+- Cloud Shell's `az login --identity` (Python's `login_in_cloud_shell`) and username and password sign-in for users are not available.
+
+Design: [docs/design/login-service-principal-identity.md](design/login-service-principal-identity.md)
 
 ## Reusing the Python CLI sign-in (--use-azure-cli)
 

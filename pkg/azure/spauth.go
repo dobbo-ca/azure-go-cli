@@ -51,6 +51,10 @@ func expandHome(p string) string {
 	return p
 }
 
+// anyTenant lets a request's TenantID (e.g. aks get-token --tenant-id) pick
+// another tenant: Python builds an SP credential for any requested tenant.
+var anyTenant = []string{"*"}
+
 // Credential builds the azidentity credential for this entry. tenant
 // overrides the entry's tenant (cross-tenant requests, like Python's
 // get_service_principal_credential); empty keeps it.
@@ -61,7 +65,7 @@ func (e ServicePrincipalEntry) Credential(tenant string, opts azcore.ClientOptio
 	switch {
 	case e.ClientSecret != "":
 		return azidentity.NewClientSecretCredential(tenant, e.ClientID, e.ClientSecret,
-			&azidentity.ClientSecretCredentialOptions{ClientOptions: opts})
+			&azidentity.ClientSecretCredentialOptions{ClientOptions: opts, AdditionallyAllowedTenants: anyTenant})
 	case e.Certificate != "":
 		data, err := os.ReadFile(e.Certificate)
 		if err != nil {
@@ -72,12 +76,12 @@ func (e ServicePrincipalEntry) Credential(tenant string, opts azcore.ClientOptio
 			return nil, fmt.Errorf("Invalid certificate, please use a valid PEM file. Error detail: %v", err)
 		}
 		return azidentity.NewClientCertificateCredential(tenant, e.ClientID, certs, key,
-			&azidentity.ClientCertificateCredentialOptions{ClientOptions: opts, SendCertificateChain: e.UseCertSNIssuer})
+			&azidentity.ClientCertificateCredentialOptions{ClientOptions: opts, SendCertificateChain: e.UseCertSNIssuer, AdditionallyAllowedTenants: anyTenant})
 	case e.ClientAssertion != "":
 		assertion := e.ClientAssertion
 		return azidentity.NewClientAssertionCredential(tenant, e.ClientID,
 			func(context.Context) (string, error) { return assertion, nil },
-			&azidentity.ClientAssertionCredentialOptions{ClientOptions: opts})
+			&azidentity.ClientAssertionCredentialOptions{ClientOptions: opts, AdditionallyAllowedTenants: anyTenant})
 	}
 	return nil, fmt.Errorf("service principal %s has no secret, certificate or federated token", e.ClientID)
 }

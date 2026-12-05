@@ -17,7 +17,7 @@ func GetCredentialWithTenantSupport() (azcore.TokenCredential, error) {
 		return nil, fmt.Errorf("not authenticated. Please run 'az login' first: %w", err)
 	}
 
-	if profile.AuthMode != AuthModeAzureCLI && profile.AuthenticationRecord == nil {
+	if _, identity := identityAccount(profile); !identity && profile.AuthMode != AuthModeAzureCLI && profile.AuthenticationRecord == nil {
 		return nil, fmt.Errorf("no authentication record found. Please run 'az login'")
 	}
 
@@ -63,7 +63,7 @@ func GetCredentialForSubscription(subscription string) (azcore.TokenCredential, 
 	if err != nil {
 		return nil, config.Subscription{}, err
 	}
-	if profile.AuthMode != AuthModeAzureCLI && profile.AuthenticationRecord == nil {
+	if _, identity := identityAccount(profile); !identity && profile.AuthMode != AuthModeAzureCLI && profile.AuthenticationRecord == nil {
 		return nil, config.Subscription{}, fmt.Errorf("no authentication record found. Please run 'az login'")
 	}
 	var authRecord azidentity.AuthenticationRecord
