@@ -32,10 +32,12 @@ This CLI keeps its state in the config directory: `$AZURE_CONFIG_DIR` if set, el
 | This CLI | Python CLI (never touched) |
 |----------|----------------------------|
 | `azureProfile-go.json` | `azureProfile.json` |
-| `msal_token_cache-go.json` | `msal_token_cache.json` / `.bin`, `msal_http_cache.bin` |
+| `msal_token_cache-go.json` (`msal_token_cache-go.bin` on Windows) | `msal_token_cache.json` / `.bin`, `msal_http_cache.bin` |
 | | `service_principal_entries.json` / `.bin` |
 
 Older versions of this CLI wrote `azureProfile.json` and `msal_token_cache.json`. On first run, if `azureProfile-go.json` is missing and `azureProfile.json` holds a profile written by this CLI (it has `authenticationRecord` or `authMode`), it is copied to `azureProfile-go.json`, and in the default sign-in mode `msal_token_cache.json` is copied to `msal_token_cache-go.json`. The originals are left as they are, and an `azureProfile-go.migrated` marker stops the copy from running again after `az logout`. A Python-written profile (one with `installationId`) is not copied; sign in again with `az login`.
+
+On Windows, like the Python CLI, the token cache is encrypted at rest with DPAPI for the current Windows user, as `msal_token_cache-go.bin`. A plaintext `msal_token_cache-go.json` from an earlier version is encrypted to the `.bin` file on first use and then deleted. On macOS and Linux the cache is plaintext JSON with mode 0600, as the Python CLI's default is.
 
 The devops commands are the exception: like the Python azure-devops extension, they share `azuredevops/` in the config directory (or `$AZURE_DEVOPS_EXT_CONFIG_DIR`).
 
@@ -146,7 +148,7 @@ az login --use-azure-cli
 az login --use-azure-cli --subscription "<name-or-id>"
 az login --use-azure-cli --tenant <tenant-id-or-domain>
 
-# SSH through Bastion with an AAD certificate (macOS/Linux; reads the Python CLI's plaintext token cache)
+# SSH through Bastion with an AAD certificate (reads the Python CLI's token cache)
 az network bastion ssh --auth-type aad ...
 ```
 
@@ -157,7 +159,7 @@ Notes and limitations:
 - The mode is saved in the profile (`authMode: azure-cli`), so later commands keep using it without the flag.
 - This CLI never writes or deletes the Python CLI's files, so `az login` and `az logout` here never sign the Python CLI out.
 - Each token request runs the Python CLI, so commands are slower than in the default mode.
-- `az network bastion ssh --auth-type aad` reads (never writes) the Python CLI's `msal_token_cache.json` in the config directory, so it works only when the Python CLI's cache is plaintext (macOS/Linux default). It does not work on Windows with the default encrypted cache or WAM. When no cache is found, it asks you to sign in with the Python CLI.
+- `az network bastion ssh --auth-type aad` reads (never writes) the Python CLI's token cache in the config directory: `msal_token_cache.bin` (DPAPI-encrypted) on Windows if it exists, else `msal_token_cache.json`. It does not work when the Python CLI signs in with WAM, because WAM keeps the refresh token. When no cache is found, it asks you to sign in with the Python CLI.
 
 Design: [docs/design/login-use-azure-cli.md](design/login-use-azure-cli.md)
 

@@ -31,6 +31,15 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
+func readCache(t *testing.T, path string) string {
+	t.Helper()
+	data, err := ReadMSALCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func TestLoadStripsBOM(t *testing.T) {
 	dir := testDir(t)
 	data := append([]byte("\xef\xbb\xbf"), `{"subscriptions":[{"id":"s1"}]}`...)
@@ -60,8 +69,8 @@ func TestDir(t *testing.T) {
 func TestGoFileNames(t *testing.T) {
 	dir := testDir(t)
 	cases := []struct{ session, profile, cache string }{
-		{"", "azureProfile-go.json", "msal_token_cache-go.json"},
-		{"foo", "azureProfile-go-foo.json", "msal_token_cache-go-foo.json"},
+		{"", "azureProfile-go.json", "msal_token_cache-go" + msalCacheExt},
+		{"foo", "azureProfile-go-foo.json", "msal_token_cache-go-foo" + msalCacheExt},
 	}
 	for _, c := range cases {
 		t.Setenv("AZ_SESSION", c.session)
@@ -93,7 +102,7 @@ func TestMigrateGoShapedProfile(t *testing.T) {
 	if err != nil || len(p.Subscriptions) != 1 {
 		t.Fatalf("got %+v, %v", p, err)
 	}
-	if got := readFile(t, filepath.Join(dir, "msal_token_cache-go.json")); got != `{"cache":1}` {
+	if got := readCache(t, filepath.Join(dir, "msal_token_cache-go"+msalCacheExt)); got != `{"cache":1}` {
 		t.Fatalf("cache not copied: %q", got)
 	}
 
@@ -117,7 +126,7 @@ func TestMigrateAzureCLIModeSkipsCache(t *testing.T) {
 	if _, err := Load(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "msal_token_cache-go.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "msal_token_cache-go"+msalCacheExt)); !os.IsNotExist(err) {
 		t.Fatalf("Python's cache copied in azure-cli mode: %v", err)
 	}
 }
@@ -129,7 +138,7 @@ func TestMigrateSkipsPythonProfile(t *testing.T) {
 	if _, err := Load(); err == nil {
 		t.Fatal("Python profile was migrated")
 	}
-	for _, f := range []string{"azureProfile-go.json", "msal_token_cache-go.json"} {
+	for _, f := range []string{"azureProfile-go.json", "msal_token_cache-go" + msalCacheExt} {
 		if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s created: %v", f, err)
 		}
@@ -153,7 +162,7 @@ func TestMigrateSession(t *testing.T) {
 	if _, err := Load(); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, filepath.Join(dir, "msal_token_cache-go-foo.json")); got != `{"cache":1}` {
+	if got := readCache(t, filepath.Join(dir, "msal_token_cache-go-foo"+msalCacheExt)); got != `{"cache":1}` {
 		t.Fatalf("cache not copied: %q", got)
 	}
 }
@@ -179,7 +188,7 @@ func TestSaveDeleteLeavePythonFiles(t *testing.T) {
 	if err := Delete(); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"azureProfile-go.json", "msal_token_cache-go.json"} {
+	for _, f := range []string{"azureProfile-go.json", "msal_token_cache-go" + msalCacheExt} {
 		if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s not removed: %v", f, err)
 		}

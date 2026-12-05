@@ -40,7 +40,7 @@ az aks bastion -> internal/aks/kubeconfig.go WriteKubeconfig()
 | Piece | Location | Behaviour |
 |-------|----------|-----------|
 | Profile path | `pkg/config/profile.go` (`GetConfigPath`) | `azureProfile-go-<session>.json`, else `azureProfile-go.json` |
-| Token cache | `pkg/config/profile.go` (`MSALCachePath`) | `msal_token_cache-go-<session>.json`, else `msal_token_cache-go.json` |
+| Token cache | `pkg/config/profile.go` (`MSALCachePath`) | `msal_token_cache-go-<session>.json`, else `msal_token_cache-go.json` (`.bin`, DPAPI-encrypted, on Windows) |
 | Logout | `pkg/config/profile.go` (`Delete`) | removes only the active session's profile and cache |
 | Kubeconfig | `internal/aks/kubeconfig.go:73-80` (`WriteKubeconfig`) | adds `AZ_SESSION` to the exec env block when set |
 | AAD bastion ssh | `internal/network/bastion/aad.go` | uses `MSALCachePath`; Python's cache only in azure-cli mode |
