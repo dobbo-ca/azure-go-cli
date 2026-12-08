@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
@@ -71,7 +72,9 @@ func (s *ServicePrincipalStore) lock() (func(), error) {
 			f.Close()
 			return func() { os.Remove(name) }, nil
 		}
-		if !os.IsExist(err) {
+		// Windows reports a lock file that another process is deleting as
+		// Access is denied, not as exists, so retry that too.
+		if !os.IsExist(err) && !(runtime.GOOS == "windows" && os.IsPermission(err)) {
 			return nil, err
 		}
 		if fi, serr := os.Stat(name); serr == nil && time.Since(fi.ModTime()) > 10*time.Second {
@@ -79,7 +82,7 @@ func (s *ServicePrincipalStore) lock() (func(), error) {
 			continue
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("timed out waiting for lock %s", name)
+			return nil, fmt.Errorf("timed out waiting for lock %s: %w", name, err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

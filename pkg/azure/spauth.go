@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -48,7 +49,7 @@ func BuildServicePrincipalEntry(tenant, clientID, secret, certificate string, us
 func expandHome(p string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~"+string(os.PathSeparator)) {
 		if home, err := os.UserHomeDir(); err == nil {
-			return home + p[1:]
+			return filepath.Join(home, p[1:])
 		}
 	}
 	return p
