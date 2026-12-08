@@ -524,7 +524,7 @@ func requestSSHCertViaTokenEndpoint(ctx context.Context, cacheFile string, accou
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := azure.HTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to make token request: %w", err)
 	}
