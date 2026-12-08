@@ -76,7 +76,7 @@ func Login(ctx context.Context, o LoginOptions) error {
 
 	tenant := o.Tenant
 	if tenant != "" {
-		resolved, err := resolveTenant(ctx, http.DefaultClient, tenant)
+		resolved, err := resolveTenant(ctx, azure.HTTPClient, tenant)
 		if err != nil {
 			return err
 		}

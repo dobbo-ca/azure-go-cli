@@ -22,7 +22,7 @@ func NewPublicClient(clientID string, opts ...public.Option) (public.Client, err
 	if caps := clientCapabilities(); caps != nil {
 		opts = append(opts, public.WithClientCapabilities(caps))
 	}
-	return public.New(clientID, opts...)
+	return public.New(clientID, append([]public.Option{public.WithHTTPClient(HTTPClient)}, opts...)...)
 }
 
 func clientCapabilities() []string {
