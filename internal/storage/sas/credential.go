@@ -10,6 +10,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage"
 	"github.com/cdobbyn/azure-go-cli/pkg/azure"
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 )
 
 // MissingCredentialsError reproduces the message azure-cli prints at
@@ -142,8 +143,8 @@ func Resolve(ctx context.Context, accountName, accountKey, connectionString stri
 		return creds, nil
 	}
 
-	fmt.Fprintln(os.Stderr, "There are no credentials provided in your command and environment, we will query for account key for your storage account.")
-	fmt.Fprintln(os.Stderr, "It is recommended to provide --connection-string or --account-key in your command as credentials.")
+	logger.Notice(os.Stderr, "There are no credentials provided in your command and environment, we will query for account key for your storage account.")
+	logger.Notice(os.Stderr, "It is recommended to provide --connection-string or --account-key in your command as credentials.")
 
 	key, err := FetchAccountKey(ctx, creds.AccountName)
 	if err != nil {

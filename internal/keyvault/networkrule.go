@@ -9,6 +9,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/keyvault/armkeyvault"
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"github.com/cdobbyn/azure-go-cli/pkg/output"
 	"github.com/spf13/cobra"
 )
@@ -68,7 +69,7 @@ func AddNetworkRule(ctx context.Context, cmd *cobra.Command, vaultName, resource
 	rules := props.NetworkACLs
 
 	if subnet == "" && len(ipAddresses) == 0 {
-		fmt.Fprintln(cmd.ErrOrStderr(), "No subnet or ip address supplied.")
+		logger.Notice(cmd.ErrOrStderr(), "No subnet or ip address supplied.")
 	}
 
 	changed := false
@@ -103,7 +104,7 @@ func AddNetworkRule(ctx context.Context, cmd *cobra.Command, vaultName, resource
 			// azure-cli skips an address that overlaps an existing rule
 			// (custom.py:897).
 			if existing.Overlaps(candidate) {
-				fmt.Fprintf(cmd.ErrOrStderr(), "IP/CIDR %s overlaps with %s, which exists already. Not adding duplicates.\n", address, *rule.Value)
+				logger.Notice(cmd.ErrOrStderr(), "IP/CIDR %s overlaps with %s, which exists already. Not adding duplicates.", address, *rule.Value)
 				overlaps = true
 				break
 			}

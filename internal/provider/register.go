@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"github.com/spf13/cobra"
 )
 
@@ -40,7 +41,7 @@ func Register(ctx context.Context, cmd *cobra.Command, namespace, mg string, wai
 		return nil
 	}
 	if !wait {
-		fmt.Fprintf(os.Stderr, "Registering is still on-going. You can monitor using 'az provider show -n %s'\n", namespace)
+		logger.Notice(os.Stderr, "Registering is still on-going. You can monitor using 'az provider show -n %s'", namespace)
 		return nil
 	}
 	for {

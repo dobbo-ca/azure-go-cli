@@ -7,15 +7,17 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/support/armsupport/v2"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
-
-	"github.com/cdobbyn/azure-go-cli/pkg/output"
+	"github.com/spf13/pflag"
 )
 
 const (
@@ -25,10 +27,7 @@ const (
 	errInvalidProblemClassification = "Problem classification id is invalid. Please use 'az support services problem-classifications list' to get the most recent set of problem classification ids for your service."
 )
 
-var (
-	now     = time.Now       // test seam
-	newName = uuid.NewString // test seam
-)
+var now = time.Now // test seam
 
 const guidPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 
@@ -50,10 +49,6 @@ func serviceIDFor(service string) string { return "/providers/Microsoft.Support/
 func isTechnicalService(service string) bool {
 	s := strings.ToLower(service)
 	return !strings.Contains(s, billingServiceGUID) && !strings.Contains(s, quotaServiceGUID) && !strings.Contains(s, subMgmtServiceGUID)
-}
-
-func isQuotaService(service string) bool {
-	return strings.Contains(strings.ToLower(service), quotaServiceGUID)
 }
 
 // defaultListFilter is the list filter used when none is given: the last 7 days.
@@ -81,17 +76,9 @@ func validateTechnicalResource(resourceID, sessionSub string) error {
 	return nil
 }
 
-// needsPhone: a phone number is required for the phone contact method and for critical severities.
-func needsPhone(method armsupport.PreferredContactMethod, sev armsupport.SeverityLevel) bool {
-	return method == armsupport.PreferredContactMethodPhone ||
-		sev == armsupport.SeverityLevelCritical || sev == armsupport.SeverityLevelHighestcriticalimpact
-}
-
 // createTicket validates the problem classification, makes sure the name is
-// free, ensures a file workspace (creating one unless given), uploads the
-// attachment and creates the ticket. It stops at the first error and does not
-// roll back: an empty workspace expires on its own.
-func createTicket(ctx context.Context, c Client, name string, td armsupport.TicketDetails, attach *upload) (armsupport.TicketDetails, error) {
+// free and creates the ticket.
+func createTicket(ctx context.Context, c Client, name string, td armsupport.TicketDetails, noWait bool) (armsupport.TicketDetails, error) {
 	p := td.Properties
 	if p == nil || p.ProblemClassificationID == nil {
 		return td, errors.New(errInvalidProblemClassification)
@@ -109,32 +96,11 @@ func createTicket(ctx context.Context, c Client, name string, td armsupport.Tick
 	if err := c.CheckName(ctx, name, armsupport.TypeMicrosoftSupportSupportTickets); err != nil {
 		return td, err
 	}
-	if p.FileWorkspaceName == nil {
-		ws := name
-		if !workspaceNamePattern.MatchString(ws) {
-			ws = newName()
-		}
-		// A workspace left over from a rejected earlier attempt must not block a retry.
-		if err := c.CheckName(ctx, ws, typeFileWorkspaces); err != nil {
-			ws = newName()
-			if err := c.CheckName(ctx, ws, typeFileWorkspaces); err != nil {
-				return td, err
-			}
-		}
-		if _, err := c.CreateFileWorkspace(ctx, ws); err != nil {
-			return td, err
-		}
-		p.FileWorkspaceName = &ws
-	}
-	if attach != nil {
-		if err := uploadFile(ctx, c, *p.FileWorkspaceName, *attach); err != nil {
-			return td, err
-		}
-	}
-	return c.CreateTicket(ctx, name, td)
+	return c.CreateTicket(ctx, name, td, noWait)
 }
 
-// enumFlag is a string flag that only accepts the listed values.
+// enumFlag is a string flag that only accepts the listed values, in any case
+// as aaz enums do, and stores the listed spelling.
 type enumFlag struct {
 	val     string
 	allowed []string
@@ -144,8 +110,8 @@ func (e *enumFlag) String() string { return e.val }
 func (e *enumFlag) Type() string   { return "string" }
 func (e *enumFlag) Set(v string) error {
 	for _, a := range e.allowed {
-		if a == v {
-			e.val = v
+		if strings.EqualFold(a, v) {
+			e.val = a
 			return nil
 		}
 	}
@@ -188,7 +154,11 @@ func addContactFlags(cmd *cobra.Command, required bool) {
 	addStr(cmd, "contact-timezone", "Preferred time zone, a Windows time zone name.", required)
 	addStr(cmd, "contact-email", "Primary email address of the contact.", required)
 	addStr(cmd, "contact-phone-number", "Phone number of the contact.", false)
-	cmd.Flags().StringSlice("contact-additional-emails", nil, "Additional email addresses to notify.")
+	cmd.Flags().StringArray("contact-additional-emails", nil, "Additional email addresses to copy on correspondence, space-separated.")
+}
+
+func addSecondaryConsent(cmd *cobra.Command) {
+	cmd.Flags().StringArray("secondary-consent", nil, `Secondary consents, as JSON or aaz shorthand: "[{type:VirtualMachineMemoryDump,user-consent:No}]", @file, or one field per flag: [0].type=VirtualMachineMemoryDump.`)
 }
 
 // addListFlags adds Python's pagination flags (help text minus the backticks, which cobra reads as a value name). As in Python, --next-token is
@@ -202,7 +172,7 @@ func addListFlags(cmd *cobra.Command) {
 // without --max-items, as Python validates it when parsing arguments.
 func paging(cmd *cobra.Command) (int, *pageToken, error) {
 	n, _ := cmd.Flags().GetInt("max-items")
-	if n < 0 {
+	if cmd.Flags().Changed("max-items") && n < 1 {
 		return 0, nil, errors.New("--max-items must be at least 1")
 	}
 	s := str(cmd, "next-token")
@@ -217,12 +187,12 @@ func paging(cmd *cobra.Command) (int, *pageToken, error) {
 }
 
 // printPage prints a list, then Python's warning with the token for the rest.
-func printPage[T any](cmd *cobra.Command, items []*T, next *pageToken) error {
-	if err := output.PrintJSON(cmd, listOrEmpty(items)); err != nil {
+func printPage[T any](cmd *cobra.Command, items []*T, next *pageToken, systemData bool) error {
+	if err := printFlat(cmd, listOrEmpty(items), systemData); err != nil {
 		return err
 	}
 	if next != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "WARNING: Token of next page: %s\n", next.encode())
+		logger.Notice(cmd.ErrOrStderr(), "WARNING: Token of next page: %s", next.encode())
 	}
 	return nil
 }
@@ -243,65 +213,368 @@ func readJSONArg(s string) ([]byte, error) {
 	return []byte(s), nil
 }
 
-// parseStartTime accepts RFC3339, "2006-01-02T15:04:05" (UTC) or "2006-01-02" (UTC).
+// parseStartTime accepts RFC3339, or "2006-01-02T15:04:05", "2006-01-02 15:04:05"
+// or "2006-01-02" in local time, as aaz does, and returns it in UTC.
 func parseStartTime(s string) (time.Time, error) {
-	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, nil
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t.UTC(), nil
 		}
 	}
 	return time.Time{}, fmt.Errorf("invalid --start-time %q: use RFC3339, 2006-01-02T15:04:05 or 2006-01-02", s)
 }
 
-// parseSecondaryConsent parses a JSON array of {"type":..,"user-consent":"Yes|No"}, or "@file".
-func parseSecondaryConsent(s string) ([]*armsupport.SecondaryConsent, error) {
-	raw, err := readJSONArg(s)
-	if err != nil {
-		return nil, err
+// shorthand parses JSON, or the part of aaz shorthand syntax the extension's
+// examples use: [a,b] lists, {key:value} objects, 'quoted' strings and bare
+// words. Anything else (null, escapes, spaces in bare words) is an error.
+func shorthand(s string) (any, error) {
+	var v any
+	if json.Unmarshal([]byte(s), &v) == nil {
+		return v, nil
 	}
-	var in []struct {
-		Type    string `json:"type"`
-		Consent string `json:"user-consent"`
+	p := shParser{s: s}
+	v, err := p.value()
+	if err == nil && p.i < len(s) {
+		err = p.fail()
 	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, fmt.Errorf("invalid --secondary-consent JSON: %w", err)
+	return v, err
+}
+
+type shParser struct {
+	s string
+	i int
+}
+
+func (p *shParser) fail() error { return fmt.Errorf("cannot parse %q at character %d", p.s, p.i+1) }
+
+func (p *shParser) eat(c byte) bool {
+	if p.i < len(p.s) && p.s[p.i] == c {
+		p.i++
+		return true
 	}
-	out := make([]*armsupport.SecondaryConsent, 0, len(in))
-	for _, c := range in {
-		if c.Consent != "Yes" && c.Consent != "No" {
-			return nil, fmt.Errorf("invalid user-consent %q in --secondary-consent: use Yes or No", c.Consent)
+	return false
+}
+
+func (p *shParser) value() (any, error) {
+	switch {
+	case p.eat('['):
+		list := []any{}
+		for !p.eat(']') {
+			if len(list) > 0 {
+				if !p.eat(',') {
+					return nil, p.fail()
+				}
+				if p.eat(']') { // trailing comma
+					break
+				}
+			}
+			v, err := p.value()
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
 		}
-		out = append(out, &armsupport.SecondaryConsent{Type: ref(c.Type), UserConsent: ref(armsupport.UserConsent(c.Consent))})
+		return list, nil
+	case p.eat('{'):
+		obj := map[string]any{}
+		for !p.eat('}') {
+			if len(obj) > 0 {
+				if !p.eat(',') {
+					return nil, p.fail()
+				}
+				if p.eat('}') { // trailing comma
+					break
+				}
+			}
+			k, err := p.word()
+			if err != nil || !p.eat(':') {
+				return nil, p.fail()
+			}
+			if obj[k], err = p.value(); err != nil {
+				return nil, err
+			}
+		}
+		return obj, nil
+	case p.eat('\''):
+		var b strings.Builder
+		for {
+			n := strings.IndexByte(p.s[p.i:], '\'')
+			if n < 0 {
+				return nil, p.fail()
+			}
+			b.WriteString(p.s[p.i : p.i+n])
+			p.i += n + 1
+			if !p.eat('/') { // '/ is an escaped quote
+				return b.String(), nil
+			}
+			b.WriteByte('\'')
+		}
+	}
+	return p.word()
+}
+
+// word reads a bare word up to one of , : ] }.
+func (p *shParser) word() (string, error) {
+	start := p.i
+	for p.i < len(p.s) && !strings.ContainsRune(",:]}", rune(p.s[p.i])) {
+		if strings.ContainsRune(" \t\n'\"", rune(p.s[p.i])) {
+			return "", p.fail()
+		}
+		p.i++
+	}
+	if p.i == start || p.s[start:p.i] == "null" || p.s[start:p.i] == "??" {
+		return "", p.fail()
+	}
+	return p.s[start:p.i], nil
+}
+
+// partialRe matches the aaz partial values "[0]=value" and "[0].key=value".
+var partialRe = regexp.MustCompile(`^\[([0-9]+)\](?:\.([a-zA-Z0-9_-]+))?=(.*)$`)
+
+// objList builds a list of objects from the values of a repeatable flag, as aaz
+// does for a list of objects: a whole list (JSON, shorthand or @file), one
+// element "[i]={...}" or one field "[i].key=value". Fields are optional; only
+// the given keys are allowed and every value is a string.
+func objList(flag string, vals []string, keys ...string) ([]map[string]string, error) {
+	if len(vals) == 0 { // pflag reads back a lone "" as no values
+		return nil, fmt.Errorf("--%s: argument value cannot be blank", flag)
+	}
+	var out []map[string]string
+	for _, v := range vals {
+		m := partialRe.FindStringSubmatch(v)
+		if m == nil {
+			raw, err := readJSONArg(v)
+			if err != nil {
+				return nil, err
+			}
+			x, err := shorthand(string(raw))
+			list, ok := x.([]any)
+			if err != nil || !ok {
+				return nil, fmt.Errorf("--%s: %q is not a list: %v", flag, v, err)
+			}
+			out = nil
+			for _, e := range list {
+				o, err := toObj(flag, e)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, o)
+			}
+			continue
+		}
+		i, _ := strconv.Atoi(m[1])
+		if i > len(out) {
+			return nil, fmt.Errorf("--%s: index %d is past the end of the list", flag, i)
+		}
+		if i == len(out) {
+			out = append(out, map[string]string{})
+		}
+		x, err := shorthand(m[3])
+		if m[2] == "" {
+			if err != nil {
+				return nil, fmt.Errorf("--%s: %w", flag, err)
+			}
+			if out[i], err = toObj(flag, x); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		// A field value is taken as is unless it is 'quoted', as for aaz simple types.
+		val := m[3]
+		if val == "" || val == "null" || val == "??" {
+			return nil, fmt.Errorf("--%s: %s cannot be blank or null", flag, v)
+		}
+		if strings.HasPrefix(val, "'") {
+			s, ok := x.(string)
+			if err != nil || !ok {
+				return nil, fmt.Errorf("--%s: cannot parse %q", flag, val)
+			}
+			val = s
+		}
+		out[i][m[2]] = val
+	}
+	for _, o := range out {
+		for k := range o {
+			if !slices.Contains(keys, k) {
+				return nil, fmt.Errorf("--%s: unknown field %q, allowed: %s", flag, k, strings.Join(keys, ", "))
+			}
+		}
 	}
 	return out, nil
 }
 
-// parseQuotaRequests parses a JSON array of {"payload":..,"region":..}, or "@file".
-func parseQuotaRequests(s string) ([]*armsupport.QuotaChangeRequest, error) {
-	raw, err := readJSONArg(s)
+// toObj converts a parsed shorthand object with string values.
+func toObj(flag string, x any) (map[string]string, error) {
+	m, ok := x.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("--%s: %v is not an object", flag, x)
+	}
+	o := map[string]string{}
+	for k, v := range m {
+		s, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("--%s: %s must be a string", flag, k)
+		}
+		o[k] = s
+	}
+	return o, nil
+}
+
+// parseSecondaryConsent reads --secondary-consent; see objList.
+func parseSecondaryConsent(vals []string) ([]*armsupport.SecondaryConsent, error) {
+	objs, err := objList("secondary-consent", vals, "type", "user-consent")
 	if err != nil {
 		return nil, err
 	}
-	var in []struct{ Payload, Region string }
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, fmt.Errorf("invalid --quota-change-requests JSON: %w", err)
-	}
-	out := make([]*armsupport.QuotaChangeRequest, 0, len(in))
-	for _, q := range in {
-		out = append(out, &armsupport.QuotaChangeRequest{Payload: ref(q.Payload), Region: ref(q.Region)})
+	out := make([]*armsupport.SecondaryConsent, 0, len(objs))
+	for _, o := range objs {
+		c := &armsupport.SecondaryConsent{}
+		if t, ok := o["type"]; ok {
+			c.Type = &t
+		}
+		if u, ok := o["user-consent"]; ok {
+			e := enumFlag{allowed: []string{"No", "Yes"}}
+			if err := e.Set(u); err != nil {
+				return nil, fmt.Errorf("--secondary-consent user-consent: %w", err)
+			}
+			c.UserConsent = ref(armsupport.UserConsent(e.val))
+		}
+		out = append(out, c)
 	}
 	return out, nil
+}
+
+// parseQuotaRequests reads --quota-change-requests; see objList.
+func parseQuotaRequests(vals []string) ([]*armsupport.QuotaChangeRequest, error) {
+	objs, err := objList("quota-change-requests", vals, "payload", "region")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*armsupport.QuotaChangeRequest, 0, len(objs))
+	for _, o := range objs {
+		q := &armsupport.QuotaChangeRequest{}
+		if v, ok := o["payload"]; ok {
+			q.Payload = &v
+		}
+		if v, ok := o["region"]; ok {
+			q.Region = &v
+		}
+		out = append(out, q)
+	}
+	return out, nil
+}
+
+// aazBool holds the values an aaz boolean argument accepts, in any case.
+var aazBool = map[string]bool{"true": true, "t": true, "yes": true, "y": true, "1": true, "false": false, "f": false, "no": false, "n": false, "0": false}
+
+// bare24x7 is the value pflag gives a bare --require-24-by-7-response, so
+// strayArgs can tell it from "=true".
+// ponytail: a typed "=True" also reads as bare; use a custom Value if that matters.
+const bare24x7 = "True"
+
+// flagUse is one flag occurrence and the number of positional arguments
+// pflag had seen before it.
+type flagUse struct {
+	name, val string
+	npos      int
+}
+
+// orderedValue logs each Set, so strayArgs knows which flag a positional follows.
+type orderedValue struct {
+	pflag.Value
+	name string
+	fs   *pflag.FlagSet
+	log  *[]flagUse
+}
+
+func (v orderedValue) Set(s string) error {
+	*v.log = append(*v.log, flagUse{v.name, s, v.fs.NArg()})
+	return v.Value.Set(s)
+}
+
+// trackOrder wraps the command's own flags to log their order. Inherited
+// global flags (--output, --query, ...) are not logged.
+func trackOrder(cmd *cobra.Command) *[]flagUse {
+	log := &[]flagUse{}
+	fs := cmd.Flags()
+	fs.VisitAll(func(fl *pflag.Flag) { fl.Value = orderedValue{fl.Value, fl.Name, fs, log} })
+	return log
+}
+
+// strayArgs gives the positional arguments pflag leaves behind to the flag
+// Python's argparse would: every positional straight after the values of
+// --contact-additional-emails to that flag, and one boolean word straight
+// after a bare --require-24-by-7-response to that flag. Anything else is an
+// error, as in Python. As in aaz, the last --contact-additional-emails wins;
+// a "[a,b]" value is expanded.
+func strayArgs(cmd *cobra.Command, args []string, uses []flagUse) error {
+	f := cmd.Flags()
+	lastEmails, last24 := -1, -1
+	for i, u := range uses {
+		switch u.name {
+		case "contact-additional-emails":
+			lastEmails = i
+		case "require-24-by-7-response":
+			last24 = i
+		}
+	}
+	var vals, bad []string
+	if lastEmails >= 0 {
+		vals = []string{uses[lastEmails].val}
+	}
+	for k, a := range args {
+		o := -1 // the last flag before this positional
+		for i, u := range uses {
+			if u.npos <= k {
+				o = i
+			}
+		}
+		_, isBool := aazBool[strings.ToLower(a)]
+		switch {
+		case o >= 0 && uses[o].name == "contact-additional-emails":
+			if o == lastEmails {
+				vals = append(vals, a)
+			}
+		case o >= 0 && uses[o].name == "require-24-by-7-response" && uses[o].val == bare24x7 && uses[o].npos == k && isBool:
+			if o == last24 {
+				_ = f.Set("require-24-by-7-response", a)
+			}
+		default:
+			bad = append(bad, a)
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("unrecognized arguments: %s", strings.Join(bad, " "))
+	}
+	if lastEmails < 0 {
+		return nil
+	}
+	var emails []string
+	for _, v := range vals {
+		if !strings.HasPrefix(v, "[") {
+			emails = append(emails, v)
+			continue
+		}
+		x, err := shorthand(v)
+		list, ok := x.([]any)
+		if err != nil || !ok {
+			return fmt.Errorf("--contact-additional-emails: cannot parse %q", v)
+		}
+		for _, e := range list {
+			s, ok := e.(string)
+			if !ok {
+				return fmt.Errorf("--contact-additional-emails: %v is not a string", e)
+			}
+			emails = append(emails, s)
+		}
+	}
+	return f.Lookup("contact-additional-emails").Value.(orderedValue).Value.(pflag.SliceValue).Replace(emails)
 }
 
 // ticketFromFlags builds the ticket to create from the create flags.
 func ticketFromFlags(cmd *cobra.Command, tenantLevel bool) (armsupport.TicketDetails, error) {
 	sev := armsupport.SeverityLevel(str(cmd, "severity"))
 	method := armsupport.PreferredContactMethod(str(cmd, "contact-method"))
-	phone := str(cmd, "contact-phone-number")
-	if needsPhone(method, sev) && phone == "" {
-		return armsupport.TicketDetails{}, errors.New("--contact-phone-number is required when --contact-method is phone or --severity is critical or highestcriticalimpact")
-	}
-	emails, _ := cmd.Flags().GetStringSlice("contact-additional-emails")
 	p := &armsupport.TicketDetailsProperties{
 		Title:                     ref(str(cmd, "title")),
 		Description:               ref(str(cmd, "description")),
@@ -316,12 +589,19 @@ func ticketFromFlags(cmd *cobra.Command, tenantLevel bool) (armsupport.TicketDet
 			PreferredSupportLanguage: ref(str(cmd, "contact-language")),
 			PreferredTimeZone:        ref(str(cmd, "contact-timezone")),
 			PrimaryEmailAddress:      ref(str(cmd, "contact-email")),
-			AdditionalEmailAddresses: strPtrs(emails),
 			PhoneNumber:              strp(cmd, "contact-phone-number"),
 		},
 		EnrollmentID: strp(cmd, "enrollment-id"),
 	}
-	if b, _ := cmd.Flags().GetBool("require-24-by-7-response"); b {
+	if cmd.Flags().Changed("contact-additional-emails") {
+		emails, _ := cmd.Flags().GetStringArray("contact-additional-emails")
+		p.ContactDetails.AdditionalEmailAddresses = strPtrs(emails)
+	}
+	if cmd.Flags().Changed("require-24-by-7-response") {
+		b, ok := aazBool[strings.ToLower(str(cmd, "require-24-by-7-response"))]
+		if !ok {
+			return armsupport.TicketDetails{}, fmt.Errorf("invalid --require-24-by-7-response %q: use true or false", str(cmd, "require-24-by-7-response"))
+		}
 		p.Require24X7Response = &b
 	}
 	if cmd.Flags().Changed("start-time") {
@@ -332,7 +612,8 @@ func ticketFromFlags(cmd *cobra.Command, tenantLevel bool) (armsupport.TicketDet
 		p.ProblemStartTime = &t
 	}
 	if cmd.Flags().Changed("secondary-consent") {
-		sc, err := parseSecondaryConsent(str(cmd, "secondary-consent"))
+		vals, _ := cmd.Flags().GetStringArray("secondary-consent")
+		sc, err := parseSecondaryConsent(vals)
 		if err != nil {
 			return armsupport.TicketDetails{}, err
 		}
@@ -345,7 +626,8 @@ func ticketFromFlags(cmd *cobra.Command, tenantLevel bool) (armsupport.TicketDet
 		if cmd.Flags().Changed("quota-change-requests") || cmd.Flags().Changed("quota-change-subtype") || cmd.Flags().Changed("quota-change-version") {
 			q := &armsupport.QuotaTicketDetails{QuotaChangeRequestSubType: strp(cmd, "quota-change-subtype"), QuotaChangeRequestVersion: strp(cmd, "quota-change-version")}
 			if cmd.Flags().Changed("quota-change-requests") {
-				reqs, err := parseQuotaRequests(str(cmd, "quota-change-requests"))
+				vals, _ := cmd.Flags().GetStringArray("quota-change-requests")
+				reqs, err := parseQuotaRequests(vals)
 				if err != nil {
 					return armsupport.TicketDetails{}, err
 				}
@@ -383,7 +665,7 @@ func updateFromFlags(cmd *cobra.Command) armsupport.UpdateSupportTicket {
 			cp.PreferredContactMethod = ref(armsupport.PreferredContactMethod(str(cmd, "contact-method")))
 		},
 		"contact-additional-emails": func() {
-			emails, _ := cmd.Flags().GetStringSlice("contact-additional-emails")
+			emails, _ := cmd.Flags().GetStringArray("contact-additional-emails")
 			cp.AdditionalEmailAddresses = strPtrs(emails)
 		},
 	} {
@@ -399,10 +681,15 @@ func updateFromFlags(cmd *cobra.Command) armsupport.UpdateSupportTicket {
 }
 
 func newTicketsCmd(tenantLevel bool) *cobra.Command {
+	var createOrder, updateOrder *[]flagUse
 	create := &cobra.Command{
 		Use:   "create",
-		Short: "Create a support ticket. A file workspace is created for the ticket unless one is given.",
+		Short: "Create a support ticket",
+		Args:  cobra.ArbitraryArgs, // checked by strayArgs
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := strayArgs(cmd, args, *createOrder); err != nil {
+				return err
+			}
 			td, err := ticketFromFlags(cmd, tenantLevel)
 			if err != nil {
 				return err
@@ -420,11 +707,12 @@ func newTicketsCmd(tenantLevel bool) *cobra.Command {
 				}
 				td.Properties.TechnicalTicketDetails = &armsupport.TechnicalTicketDetails{ResourceID: &resource}
 			}
-			t, err := createTicket(cmd.Context(), c, str(cmd, "ticket-name"), td, nil)
-			if err != nil {
+			noWait, _ := cmd.Flags().GetBool("no-wait")
+			t, err := createTicket(cmd.Context(), c, str(cmd, "ticket-name"), td, noWait)
+			if err != nil || noWait {
 				return err
 			}
-			return output.PrintJSON(cmd, t)
+			return printFlat(cmd, t, false)
 		},
 	}
 	addStr(create, "ticket-name", "Support ticket name.", true)
@@ -433,32 +721,40 @@ func newTicketsCmd(tenantLevel bool) *cobra.Command {
 	addStr(create, "problem-classification", "Problem classification ID, from 'az support services problem-classifications list'.", true)
 	addEnum(create, "severity", "Severity of the issue.", true, "critical", "highestcriticalimpact", "minimal", "moderate")
 	addStr(create, "title", "Title of the support ticket.", true)
-	addStr(create, "start-time", "Time the problem started: RFC3339, 2006-01-02T15:04:05 or 2006-01-02 (UTC).", false)
-	create.Flags().Bool("require-24-by-7-response", false, "Require 24x7 response from Microsoft (only for critical severity).")
-	addStr(create, "secondary-consent", `Secondary consents as a JSON array [{"type":"..","user-consent":"Yes|No"}], or @file. (The Python extension takes aaz shorthand.)`, false)
+	addStr(create, "start-time", "Time the problem started: RFC3339, or 2006-01-02T15:04:05 or 2006-01-02 in local time.", false)
+	addStr(create, "require-24-by-7-response", "Indicates if this requires a 24x7 response from Azure: true or false.", false)
+	create.Flags().Lookup("require-24-by-7-response").NoOptDefVal = bare24x7
+	addSecondaryConsent(create)
 	addStr(create, "enrollment-id", "Enrollment ID of the Azure subscription.", false)
 	addStr(create, "technical-resource", "Resource ID the technical ticket is about.", false)
 	addContactFlags(create, true)
 	if tenantLevel {
-		addStr(create, "file-workspace-name", "Existing file workspace to attach. One is created when omitted.", false)
+		addStr(create, "file-workspace-name", "File workspace name.", false)
 	} else {
-		addStr(create, "file-workspace", "Existing file workspace to attach. One is created when omitted.", false)
+		addStr(create, "file-workspace", "File workspace name.", false)
 		addStr(create, "quota-change-subtype", "Quota change request sub type.", false)
 		addStr(create, "quota-change-version", "Quota change request version.", false)
-		addStr(create, "quota-change-requests", `Quota change requests as a JSON array [{"payload":"..","region":".."}], or @file. (The Python extension takes aaz shorthand.)`, false)
+		create.Flags().StringArray("quota-change-requests", nil, `Quota change requests, as JSON or aaz shorthand: "[{region:'EastUS',payload:'{...}'}]", @file, or one field per flag: [0].region=WESTUS.`)
 	}
+	create.Flags().Bool("no-wait", false, "Do not wait for the long-running operation to finish.")
+	createOrder = trackOrder(create)
 
 	update := &cobra.Command{
 		Use:   "update",
 		Short: "Update a support ticket",
+		Args:  cobra.ArbitraryArgs, // checked by strayArgs
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := strayArgs(cmd, args, *updateOrder); err != nil {
+				return err
+			}
 			c, _, err := commandClientFn(cmd, tenantLevel)
 			if err != nil {
 				return err
 			}
 			u := updateFromFlags(cmd)
 			if cmd.Flags().Changed("secondary-consent") {
-				if u.SecondaryConsent, err = parseSecondaryConsent(str(cmd, "secondary-consent")); err != nil {
+				vals, _ := cmd.Flags().GetStringArray("secondary-consent")
+				if u.SecondaryConsent, err = parseSecondaryConsent(vals); err != nil {
 					return err
 				}
 			}
@@ -466,15 +762,16 @@ func newTicketsCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintJSON(cmd, t)
+			return printFlat(cmd, t, false)
 		},
 	}
 	addStr(update, "ticket-name", "Support ticket name.", true)
 	addEnum(update, "advanced-diagnostic-consent", "Consent to collect advanced diagnostic information.", false, "No", "Yes")
 	addEnum(update, "severity", "Severity of the issue.", false, "critical", "highestcriticalimpact", "minimal", "moderate")
 	addEnum(update, "status", "Status of the ticket.", false, "closed", "open")
-	addStr(update, "secondary-consent", `Secondary consents as a JSON array [{"type":"..","user-consent":"Yes|No"}], or @file.`, false)
+	addSecondaryConsent(update)
 	addContactFlags(update, false)
+	updateOrder = trackOrder(update)
 
 	list := &cobra.Command{
 		Use:   "list",
@@ -496,7 +793,7 @@ func newTicketsCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printPage(cmd, items, next)
+			return printPage(cmd, items, next, false)
 		},
 	}
 	addStr(list, "filter", "OData filter, for example \"Status eq 'Open'\" or \"CreatedDate ge 2026-11-01\".", false)
@@ -514,7 +811,7 @@ func newTicketsCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintJSON(cmd, t)
+			return printFlat(cmd, t, false)
 		},
 	}
 	addStr(show, "ticket-name", "Support ticket name.", true)

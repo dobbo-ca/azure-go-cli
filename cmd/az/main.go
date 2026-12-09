@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -45,6 +46,30 @@ var (
 	date    = "unknown"
 )
 
+// addVerbosityFlags adds the global logging flags of the Python CLI.
+func addVerbosityFlags(root *cobra.Command) {
+	root.PersistentFlags().Bool("debug", false, "Enable debug logging")
+	root.PersistentFlags().Bool("verbose", false, "Increase logging verbosity. Use --debug for full debug logs")
+	root.PersistentFlags().Bool("only-show-errors", false, "Only show errors, suppressing warnings")
+}
+
+func setVerbosity(cmd *cobra.Command) error {
+	debug, _ := cmd.Flags().GetBool("debug")
+	verbose, _ := cmd.Flags().GetBool("verbose")
+	onlyErrors, _ := cmd.Flags().GetBool("only-show-errors")
+	switch {
+	case onlyErrors && (debug || verbose):
+		return errors.New("--only-show-errors can't be used together with --debug or --verbose")
+	case onlyErrors:
+		logger.OnlyShowErrors()
+	case debug:
+		logger.EnableDebug()
+	case verbose:
+		logger.EnableVerbose()
+	}
+	return nil
+}
+
 func main() {
 	rootCmd := &cobra.Command{
 		Use:   "az",
@@ -53,17 +78,13 @@ func main() {
 		// main prints the error once; don't let cobra print it plus usage too.
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			// Enable debug logging if --debug flag is set
-			debug, _ := cmd.Flags().GetBool("debug")
-			if debug {
-				logger.EnableDebug()
-			}
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			return setVerbosity(cmd)
 		},
 	}
 
 	// Add global flags
-	rootCmd.PersistentFlags().Bool("debug", false, "Enable debug logging")
+	addVerbosityFlags(rootCmd)
 	rootCmd.PersistentFlags().String("subscription", "", "Subscription ID or name (overrides default)")
 	rootCmd.PersistentFlags().StringP("output", "o", "json", "Output format (json, table, tsv, yaml, none)")
 	rootCmd.PersistentFlags().String("query", "", "JMESPath query string to filter output")

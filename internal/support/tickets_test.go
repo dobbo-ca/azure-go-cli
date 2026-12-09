@@ -23,10 +23,9 @@ func ptr[T any](v T) *T { return &v }
 func fixNow(t *testing.T) time.Time {
 	t.Helper()
 	fixed := time.Date(2026, 11, 24, 10, 30, 15, 999, time.UTC)
-	old, oldName := now, newName
+	old := now
 	now = func() time.Time { return fixed }
-	newName = func() string { return "00000000-0000-0000-0000-000000000000" }
-	t.Cleanup(func() { now, newName = old, oldName })
+	t.Cleanup(func() { now = old })
 	return fixed.Truncate(time.Second)
 }
 
@@ -48,8 +47,6 @@ func TestIsTechnicalService(t *testing.T) {
 	require.False(t, isTechnicalService(quotaServiceGUID))
 	require.False(t, isTechnicalService(subMgmtServiceGUID))
 	require.True(t, isTechnicalService(svcGUID))
-	require.True(t, isQuotaService(quotaServiceGUID))
-	require.False(t, isQuotaService(svcGUID))
 }
 
 func TestDefaultListFilter(t *testing.T) {
@@ -69,26 +66,18 @@ func TestValidateTechnicalResource(t *testing.T) {
 	require.NoError(t, validateTechnicalResource(vm(sub), sub))
 }
 
-func TestNeedsPhone(t *testing.T) {
-	require.False(t, needsPhone(armsupport.PreferredContactMethodEmail, armsupport.SeverityLevelMinimal))
-	require.True(t, needsPhone(armsupport.PreferredContactMethodPhone, armsupport.SeverityLevelMinimal))
-	require.True(t, needsPhone(armsupport.PreferredContactMethodEmail, armsupport.SeverityLevelCritical))
-	require.True(t, needsPhone(armsupport.PreferredContactMethodEmail, armsupport.SeverityLevelHighestcriticalimpact))
-}
-
+// Python creates no file workspace: it checks the ticket name and sends the
+// ticket, with fileWorkspaceName only when given.
 func TestCreateTicketOrder(t *testing.T) {
 	fixed := fixNow(t)
 	f := newFake()
-	_, err := createTicket(context.Background(), f, "abc-1", newTicket(), &upload{Name: "f.txt", Data: []byte("hi")})
+	_, err := createTicket(context.Background(), f, "abc-1", newTicket(), false)
 	require.NoError(t, err)
-	require.Equal(t, []string{
-		"CheckName:abc-1", "CheckName:abc-1", "CreateFileWorkspace:abc-1",
-		"CreateFile:abc-1/f.txt", "UploadChunk:abc-1/f.txt/0", "CreateTicket:abc-1",
-	}, f.calls)
-	require.Equal(t, []armsupport.Type{armsupport.TypeMicrosoftSupportSupportTickets, typeFileWorkspaces}, f.checkTypes)
+	require.Equal(t, []string{"CheckName:abc-1", "CreateTicket:abc-1"}, f.calls)
+	require.Equal(t, []armsupport.Type{armsupport.TypeMicrosoftSupportSupportTickets}, f.checkTypes)
 	p := f.tickets["abc-1"].Properties
 	require.Equal(t, "/providers/Microsoft.Support/services/"+svcGUID, *p.ServiceID)
-	require.Equal(t, "abc-1", *p.FileWorkspaceName)
+	require.Nil(t, p.FileWorkspaceName)
 	require.Equal(t, fixed, *p.ProblemStartTime)
 }
 
@@ -97,26 +86,17 @@ func TestCreateTicketKeepsGivenWorkspace(t *testing.T) {
 	f := newFake()
 	td := newTicket()
 	td.Properties.FileWorkspaceName = ptr("ws1")
-	_, err := createTicket(context.Background(), f, "abc-1", td, nil)
+	_, err := createTicket(context.Background(), f, "abc-1", td, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"CheckName:abc-1", "CreateTicket:abc-1"}, f.calls)
 	require.Equal(t, "ws1", *f.tickets["abc-1"].Properties.FileWorkspaceName)
-}
-
-func TestCreateTicketWorkspaceNameFallsBackToGUID(t *testing.T) {
-	fixNow(t)
-	f := newFake()
-	_, err := createTicket(context.Background(), f, "my/ticket", newTicket(), nil)
-	require.NoError(t, err)
-	require.Equal(t, "00000000-0000-0000-0000-000000000000", *f.tickets["my/ticket"].Properties.FileWorkspaceName)
-	require.True(t, f.workspaces["00000000-0000-0000-0000-000000000000"])
 }
 
 func TestCreateTicketNameTakenStopsEarly(t *testing.T) {
 	fixNow(t)
 	f := newFake()
 	f.takenNames["abc-1"] = true
-	_, err := createTicket(context.Background(), f, "abc-1", newTicket(), nil)
+	_, err := createTicket(context.Background(), f, "abc-1", newTicket(), false)
 	require.EqualError(t, err, "Name taken")
 	require.Equal(t, []string{"CheckName:abc-1"}, f.calls)
 }
@@ -124,7 +104,7 @@ func TestCreateTicketNameTakenStopsEarly(t *testing.T) {
 func TestCreateTicketInvalidPC(t *testing.T) {
 	f := newFake()
 	td := armsupport.TicketDetails{Properties: &armsupport.TicketDetailsProperties{ProblemClassificationID: ptr("nope")}}
-	_, err := createTicket(context.Background(), f, "abc-1", td, nil)
+	_, err := createTicket(context.Background(), f, "abc-1", td, false)
 	require.EqualError(t, err, errInvalidProblemClassification)
 	require.Empty(t, f.calls)
 }
@@ -158,7 +138,7 @@ func createArgs(extra ...string) []string {
 func TestTicketsCreateBuildsDetails(t *testing.T) {
 	fixNow(t)
 	f := newFake()
-	_, err := runCmd(t, f, createArgs("--contact-additional-emails", "a@x,b@y", "--require-24-by-7-response", "--start-time", "2026-11-20")...)
+	_, err := runCmd(t, f, createArgs("--require-24-by-7-response", "--contact-additional-emails", "a@x", "b@y", "--start-time", "2026-11-20")...)
 	require.NoError(t, err)
 	p := f.tickets["t1"].Properties
 	require.Equal(t, "T", *p.Title)
@@ -172,7 +152,7 @@ func TestTicketsCreateBuildsDetails(t *testing.T) {
 	require.Equal(t, "en-us", *cd.PreferredSupportLanguage)
 	require.Equal(t, []*string{ptr("a@x"), ptr("b@y")}, cd.AdditionalEmailAddresses)
 	require.True(t, *p.Require24X7Response)
-	require.Equal(t, time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), *p.ProblemStartTime)
+	require.Equal(t, time.Date(2026, 11, 20, 0, 0, 0, 0, time.Local).UTC(), *p.ProblemStartTime)
 }
 
 func TestTicketsCreateTechnicalResourceMismatch(t *testing.T) {
@@ -198,8 +178,6 @@ func TestTicketsCreateNonTechnicalSendsResourceUnvalidated(t *testing.T) {
 func TestSupportRejectsPositionalArgs(t *testing.T) {
 	_, err := runCmd(t, newFake(), "tickts")
 	require.ErrorContains(t, err, "unknown command")
-	_, err = runCmd(t, newFake(), "tui", "x")
-	require.Error(t, err)
 }
 
 func TestTicketsCreateQuotaFlags(t *testing.T) {
@@ -215,9 +193,13 @@ func TestTicketsCreateRejectsBadEnum(t *testing.T) {
 	require.ErrorContains(t, err, "allowed values")
 }
 
-func TestTicketsCreateNeedsPhone(t *testing.T) {
-	_, err := runCmd(t, newFake(), createArgs("--severity", "critical")...)
-	require.ErrorContains(t, err, "--contact-phone-number is required")
+// Python does not require a phone number for critical severity or the phone method.
+func TestTicketsCreateNoPhoneNeeded(t *testing.T) {
+	fixNow(t)
+	f := newFake()
+	_, err := runCmd(t, f, createArgs("--severity", "critical", "--contact-method", "phone")...)
+	require.NoError(t, err)
+	require.Nil(t, f.tickets["t1"].Properties.ContactDetails.PhoneNumber)
 }
 
 func TestTicketsListDefaultFilter(t *testing.T) {
@@ -229,6 +211,8 @@ func TestTicketsListDefaultFilter(t *testing.T) {
 	_, err = runCmd(t, f, "in-subscription", "tickets", "list", "--filter", "Status eq 'Open'")
 	require.NoError(t, err)
 	require.Equal(t, "Status eq 'Open'", f.lastFilter)
+	_, err = runCmd(t, f, "in-subscription", "tickets", "list", "--max-items", "0")
+	require.ErrorContains(t, err, "at least 1")
 	_, err = runCmd(t, f, "in-subscription", "tickets", "list", "--max-items", "5")
 	require.NoError(t, err)
 	require.Equal(t, "", f.lastFilter)
@@ -261,12 +245,210 @@ func TestParseStartTime(t *testing.T) {
 	}
 	_, err := parseStartTime("yesterday")
 	require.Error(t, err)
+	// As aaz: no zone means local time.
+	old := time.Local
+	t.Cleanup(func() { time.Local = old })
+	time.Local = time.FixedZone("PST", -8*3600)
+	for s, want := range map[string]string{"2026-11-20": "2026-11-20T08:00:00Z", "2026-11-20T10:00:00": "2026-11-20T18:00:00Z",
+		"2026-11-20 10:00:00": "2026-11-20T18:00:00Z", "2026-11-20T10:00:00Z": "2026-11-20T10:00:00Z"} {
+		got, err := parseStartTime(s)
+		require.NoError(t, err, s)
+		require.Equal(t, want, got.Format(time.RFC3339), s)
+	}
 }
 
 func TestParseSecondaryConsent(t *testing.T) {
-	got, err := parseSecondaryConsent(`[{"type":"x","user-consent":"Yes"}]`)
+	got, err := parseSecondaryConsent([]string{`[{"type":"x","user-consent":"Yes"}]`})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	_, err = parseSecondaryConsent(`[{"user-consent":"maybe"}]`)
+	_, err = parseSecondaryConsent([]string{`[{"user-consent":"maybe"}]`})
 	require.Error(t, err)
+}
+
+// body is the JSON the SDK sends for v.
+func body(t *testing.T, v any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(b, &m))
+	return m
+}
+
+// noSub turns in-subscription args into no-subscription ones.
+func noSub(args []string) []string { return append([]string{"no-subscription"}, args[1:]...) }
+
+func TestTicketsCreateSendsWorkspaceOnlyWhenGiven(t *testing.T) {
+	cases := []struct {
+		args []string
+		want any
+	}{
+		{createArgs(), nil},
+		{createArgs("--file-workspace", "ws1"), "ws1"},
+		{noSub(createArgs()), nil},
+		{noSub(createArgs("--file-workspace-name", "ws1")), "ws1"},
+	}
+	for _, c := range cases {
+		fixNow(t)
+		f := newFake()
+		_, err := runCmd(t, f, c.args...)
+		require.NoError(t, err, c.args)
+		require.Equal(t, []string{"CheckName:t1", "CreateTicket:t1"}, f.calls, c.args)
+		require.Equal(t, c.want, body(t, f.tickets["t1"])["properties"].(map[string]any)["fileWorkspaceName"], c.args)
+	}
+}
+
+func TestCreateNoWait(t *testing.T) {
+	comm := []string{"communication", "create", "--ticket-name", "t1", "--communication-name", "c1", "--communication-subject", "S", "--communication-body", "B", "--no-wait"}
+	cases := []struct {
+		args []string
+		sent string
+	}{
+		{createArgs("--no-wait"), "CreateTicket:t1"},
+		{noSub(createArgs("--no-wait")), "CreateTicket:t1"},
+		{append([]string{"in-subscription"}, comm...), "CreateCommunication:t1/c1"},
+		{append([]string{"no-subscription"}, comm...), "CreateCommunication:t1/c1"},
+	}
+	for _, c := range cases {
+		fixNow(t)
+		f := newFake()
+		out, err := runCmd(t, f, c.args...)
+		require.NoError(t, err, c.args)
+		require.True(t, f.noWait, c.args)
+		require.Contains(t, f.calls, c.sent, c.args)
+		require.Empty(t, out, c.args)
+	}
+}
+
+// The forms come from the extension's examples (in_subscription/tickets/_create.py
+// and _update.py), as the shell passes them on.
+func TestListOfObjectFlags(t *testing.T) {
+	scSent := func(f *fakeClient) any {
+		return body(t, f.tickets["t1"])["properties"].(map[string]any)["secondaryConsent"]
+	}
+	scUpdate := func(f *fakeClient) any { return body(t, f.updates[0])["secondaryConsent"] }
+	quotaSent := func(f *fakeClient) any {
+		return body(t, f.tickets["t1"])["properties"].(map[string]any)["quotaTicketDetails"].(map[string]any)["quotaChangeRequests"]
+	}
+	update := func(extra ...string) []string {
+		return append([]string{"in-subscription", "tickets", "update", "--ticket-name", "t1"}, extra...)
+	}
+	vmDump := `[{"type":"VirtualMachineMemoryDump","userConsent":"No"}]`
+	cases := []struct {
+		name string
+		args []string
+		sent func(*fakeClient) any
+		want string // JSON; "" = an error
+	}{
+		{"create shorthand", createArgs("--secondary-consent", "[{type:VirtualMachineMemoryDump,user-consent:No}]"), scSent, vmDump},
+		{"update shorthand", update("--secondary-consent", "[{type:VirtualMachineMemoryDump,user-consent:No}]"), scUpdate, vmDump},
+		{"update indexed fields", update("--secondary-consent", "[0].type=VirtualMachineMemoryDump", "--secondary-consent", "[0].user-consent=No"), scUpdate, vmDump},
+		{"update indexed element", update("--secondary-consent", "[0]={type:VirtualMachineMemoryDump,user-consent:No}"), scUpdate, vmDump},
+		{"no-subscription update", noSub(update("--secondary-consent", "[{type:VirtualMachineMemoryDump,user-consent:No}]")), scUpdate, vmDump},
+		{"json", update("--secondary-consent", `[{"type":"VirtualMachineMemoryDump","user-consent":"No"}]`), scUpdate, vmDump},
+		{"optional fields, any case", update("--secondary-consent", "[{type:A},{user-consent:yes}]"), scUpdate, `[{"type":"A"},{"userConsent":"Yes"}]`},
+		{"quota quoted payload", createArgs("--quota-change-version", "1.0", "--quota-change-subtype", "DTUs", "--quota-change-requests", "[{region:'EastUS',payload:'{ServerName:testserver,NewLimit:54000}'}]"), quotaSent,
+			`[{"region":"EastUS","payload":"{ServerName:testserver,NewLimit:54000}"}]`},
+		{"quota indexed fields", createArgs("--quota-change-requests", "[0].region=WESTUS", "--quota-change-requests", "[0].payload={AccountName: test, NewLimit: 102, Type: Pools}"), quotaSent,
+			`[{"region":"WESTUS","payload":"{AccountName: test, NewLimit: 102, Type: Pools}"}]`},
+		{"quota json", createArgs("--quota-change-requests", `[{"payload":"{}","region":"eastus"}]`), quotaSent, `[{"region":"eastus","payload":"{}"}]`},
+		{"space in bare word", update("--secondary-consent", "[{type:a b}]"), nil, ""},
+		{"unterminated quote", update("--secondary-consent", "[{type:'a}]"), nil, ""},
+		{"not a list", update("--secondary-consent", "{type:a}"), nil, ""},
+		{"unknown field", update("--secondary-consent", "[{kind:a}]"), nil, ""},
+		{"index gap", update("--secondary-consent", "[1].type=a"), nil, ""},
+		{"bad enum", update("--secondary-consent", "[0].user-consent=maybe"), nil, ""},
+		{"null", update("--secondary-consent", "[{type:null}]"), nil, ""},
+		{"null field", update("--secondary-consent", "[0].type=null"), nil, ""},
+		{"help field", update("--secondary-consent", "[0].type=??"), nil, ""},
+		{"help value", update("--secondary-consent", "[{type:??}]"), nil, ""},
+		{"blank field", update("--secondary-consent", "[0].type="), nil, ""},
+		{"blank list", update("--secondary-consent", ""), nil, ""},
+		{"trailing commas", update("--secondary-consent", "[{type:A,},]"), scUpdate, `[{"type":"A"}]`},
+		{"escaped quote", update("--secondary-consent", "[{type:'it'/s'}]"), scUpdate, `[{"type":"it's"}]`},
+	}
+	for _, c := range cases {
+		fixNow(t)
+		f := newFake()
+		_, err := runCmd(t, f, c.args...)
+		if c.want == "" {
+			require.Error(t, err, c.name)
+			require.Empty(t, f.calls, c.name)
+			continue
+		}
+		require.NoError(t, err, c.name)
+		got, err := json.Marshal(c.sent(f))
+		require.NoError(t, err)
+		require.JSONEq(t, c.want, string(got), c.name)
+	}
+}
+
+func TestTicketsCreateContactAnd24x7Forms(t *testing.T) {
+	cases := []struct {
+		name          string
+		args          []string
+		emails, r24x7 any // nil = key not sent
+	}{
+		{"neither", createArgs(), nil, nil},
+		{"space separated", createArgs("--contact-additional-emails", "a@x", "b@y"), []any{"a@x", "b@y"}, nil},
+		{"shorthand list", createArgs("--contact-additional-emails", "[a@x,b@y]"), []any{"a@x", "b@y"}, nil},
+		{"comma is one value", createArgs("--contact-additional-emails", "a@x,b@y"), []any{"a@x,b@y"}, nil},
+		{"bare 24x7", createArgs("--require-24-by-7-response"), nil, true},
+		{"24x7 false", createArgs("--require-24-by-7-response", "false"), nil, false},
+		{"24x7 =false", createArgs("--require-24-by-7-response=false"), nil, false},
+		{"24x7 no, then emails", createArgs("--require-24-by-7-response", "no", "--contact-additional-emails", "a@x", "b@y"), []any{"a@x", "b@y"}, false},
+		{"no-subscription", noSub(createArgs("--require-24-by-7-response", "false", "--contact-additional-emails", "a@x", "b@y")), []any{"a@x", "b@y"}, false},
+	}
+	for _, c := range cases {
+		fixNow(t)
+		f := newFake()
+		_, err := runCmd(t, f, c.args...)
+		require.NoError(t, err, c.name)
+		p := body(t, f.tickets["t1"])["properties"].(map[string]any)
+		require.Equal(t, c.emails, p["contactDetails"].(map[string]any)["additionalEmailAddresses"], c.name)
+		require.Equal(t, c.r24x7, p["require24X7Response"], c.name)
+	}
+}
+
+// As argparse, positionals belong only straight after the flag that takes them.
+func TestTicketsStrayArgsPosition(t *testing.T) {
+	for _, args := range [][]string{
+		{"--title", "Server", "down", "--contact-additional-emails", "ops@x"},
+		{"--contact-additional-emails", "a@x", "--severity", "minimal", "stray@x"},
+		{"--require-24-by-7-response=true", "no"},
+		{"--require-24-by-7-response", "no", "yes"},
+	} {
+		f := newFake()
+		_, err := runCmd(t, f, createArgs(args...)...)
+		require.ErrorContains(t, err, "unrecognized arguments", args)
+		require.Empty(t, f.calls, args)
+	}
+	f := newFake()
+	_, err := runCmd(t, f, "in-subscription", "tickets", "update", "--ticket-name", "t1", "stray@x", "--contact-additional-emails", "a@x")
+	require.ErrorContains(t, err, "unrecognized arguments: stray@x")
+	// The last occurrence wins, as in aaz.
+	_, err = runCmd(t, f, "in-subscription", "tickets", "update", "--ticket-name", "t1", "--contact-additional-emails", "a@x", "c@x", "--contact-additional-emails", "b@y")
+	require.NoError(t, err)
+	require.Equal(t, []any{"b@y"}, body(t, f.updates[0])["contactDetails"].(map[string]any)["additionalEmailAddresses"])
+}
+
+func TestTicketsUpdateSpaceSeparatedEmails(t *testing.T) {
+	f := newFake()
+	_, err := runCmd(t, f, "in-subscription", "tickets", "update", "--ticket-name", "t1", "--contact-additional-emails", "a@x", "b@y")
+	require.NoError(t, err)
+	require.Equal(t, []any{"a@x", "b@y"}, body(t, f.updates[0])["contactDetails"].(map[string]any)["additionalEmailAddresses"])
+}
+
+func TestEnumsIgnoreCase(t *testing.T) {
+	fixNow(t)
+	f := newFake()
+	_, err := runCmd(t, f, createArgs("--severity", "Minimal", "--advanced-diagnostic-consent", "yes", "--contact-method", "EMAIL")...)
+	require.NoError(t, err)
+	p := body(t, f.tickets["t1"])["properties"].(map[string]any)
+	require.Equal(t, "minimal", p["severity"])
+	require.Equal(t, "Yes", p["advancedDiagnosticConsent"])
+	require.Equal(t, "email", p["contactDetails"].(map[string]any)["preferredContactMethod"])
+	_, err = runCmd(t, f, "in-subscription", "tickets", "update", "--ticket-name", "t1", "--status", "Closed")
+	require.NoError(t, err)
+	require.Equal(t, "closed", body(t, f.updates[0])["status"])
 }

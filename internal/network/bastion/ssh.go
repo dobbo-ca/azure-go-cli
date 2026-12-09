@@ -136,7 +136,9 @@ func SSH(ctx context.Context, bastionName, resourceGroup, targetResourceID, auth
 	// Disable debug logging once SSH starts to avoid mangled output
 	// The tunnel goroutine will continue running but won't output debug messages
 	logger.Debug("Starting SSH command...")
-	logger.DisableDebug()
+	if !logger.Quiet() {
+		logger.DisableDebug() // would turn --only-show-errors off
+	}
 
 	// Start SSH in a goroutine
 	sshErrCh := make(chan error, 1)

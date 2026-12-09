@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 )
 
 // Port of the azure-cli "ssh" extension (azext_ssh 2.0.9). Comments name the
@@ -190,7 +192,7 @@ func withRecommendation(msg, recommendation string) error {
 
 // warnf matches knack's logger.warning output.
 func warnf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "WARNING: "+format+"\n", args...)
+	logger.Notice(os.Stderr, "WARNING: "+format, args...)
 }
 
 // successf matches print_styled_text, which writes to stderr.

@@ -3,8 +3,6 @@ package support
 import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/support/armsupport/v2"
 	"github.com/spf13/cobra"
-
-	"github.com/cdobbyn/azure-go-cli/pkg/output"
 )
 
 func newCommunicationCmd(tenantLevel bool) *cobra.Command {
@@ -20,17 +18,18 @@ func newCommunicationCmd(tenantLevel bool) *cobra.Command {
 			if err := c.CheckCommunicationName(cmd.Context(), ticket, name); err != nil {
 				return err
 			}
+			noWait, _ := cmd.Flags().GetBool("no-wait")
 			res, err := c.CreateCommunication(cmd.Context(), ticket, name, armsupport.CommunicationDetails{
 				Properties: &armsupport.CommunicationDetailsProperties{
 					Subject: ref(str(cmd, "communication-subject")),
 					Body:    ref(str(cmd, "communication-body")),
 					Sender:  strp(cmd, "communication-sender"),
 				},
-			})
-			if err != nil {
+			}, noWait)
+			if err != nil || noWait {
 				return err
 			}
-			return output.PrintJSON(cmd, res)
+			return printFlat(cmd, res, false)
 		},
 	}
 	addStr(create, "ticket-name", "Support ticket name.", true)
@@ -38,6 +37,7 @@ func newCommunicationCmd(tenantLevel bool) *cobra.Command {
 	addStr(create, "communication-subject", "Subject of the communication.", true)
 	addStr(create, "communication-body", "Body of the communication.", true)
 	addStr(create, "communication-sender", "Email address of the sender.", false)
+	create.Flags().Bool("no-wait", false, "Do not wait for the long-running operation to finish.")
 
 	list := &cobra.Command{
 		Use:   "list",
@@ -55,7 +55,7 @@ func newCommunicationCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printPage(cmd, items, next)
+			return printPage(cmd, items, next, false)
 		},
 	}
 	addStr(list, "ticket-name", "Support ticket name.", true)
@@ -74,7 +74,7 @@ func newCommunicationCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintJSON(cmd, res)
+			return printFlat(cmd, res, false)
 		},
 	}
 	addStr(show, "ticket-name", "Support ticket name.", true)
@@ -100,7 +100,7 @@ func newChatTranscriptCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printPage(cmd, items, next)
+			return printPage(cmd, items, next, true)
 		},
 	}
 	addStr(list, "ticket-name", "Support ticket name.", true)
@@ -118,7 +118,7 @@ func newChatTranscriptCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintJSON(cmd, res)
+			return printFlat(cmd, res, true)
 		},
 	}
 	addStr(show, "ticket-name", "Support ticket name.", true)

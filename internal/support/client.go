@@ -13,16 +13,16 @@ import (
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
 )
 
-// Client is the set of support API calls the commands and the TUI use. It has
+// Client is the set of support API calls the commands use. It has
 // a subscription-scoped and a tenant-scoped (no-subscription) implementation.
 type Client interface {
 	CheckName(ctx context.Context, name string, typ armsupport.Type) error // nil = available; else errors.New(*Message)
-	CreateTicket(ctx context.Context, name string, t armsupport.TicketDetails) (armsupport.TicketDetails, error)
+	CreateTicket(ctx context.Context, name string, t armsupport.TicketDetails, noWait bool) (armsupport.TicketDetails, error)
 	GetTicket(ctx context.Context, name string) (armsupport.TicketDetails, error)
 	ListTickets(ctx context.Context, filter string, max int, tok *pageToken) ([]*armsupport.TicketDetails, *pageToken, error) // "" = no filter; see list for max and tok
 	UpdateTicket(ctx context.Context, name string, u armsupport.UpdateSupportTicket) (armsupport.TicketDetails, error)
 	CheckCommunicationName(ctx context.Context, ticket, name string) error
-	CreateCommunication(ctx context.Context, ticket, name string, c armsupport.CommunicationDetails) (armsupport.CommunicationDetails, error)
+	CreateCommunication(ctx context.Context, ticket, name string, c armsupport.CommunicationDetails, noWait bool) (armsupport.CommunicationDetails, error)
 	GetCommunication(ctx context.Context, ticket, name string) (armsupport.CommunicationDetails, error)
 	ListCommunications(ctx context.Context, ticket, filter string, max int, tok *pageToken) ([]*armsupport.CommunicationDetails, *pageToken, error)
 	GetChatTranscript(ctx context.Context, ticket, name string) (armsupport.ChatTranscriptDetails, error)
@@ -116,9 +116,9 @@ func (c *subscriptionClient) CheckName(ctx context.Context, name string, typ arm
 	return available(r.CheckNameAvailabilityOutput, err)
 }
 
-func (c *subscriptionClient) CreateTicket(ctx context.Context, name string, t armsupport.TicketDetails) (armsupport.TicketDetails, error) {
+func (c *subscriptionClient) CreateTicket(ctx context.Context, name string, t armsupport.TicketDetails, noWait bool) (armsupport.TicketDetails, error) {
 	p, err := c.tickets.BeginCreate(ctx, name, t, nil)
-	if err != nil {
+	if err != nil || noWait {
 		return armsupport.TicketDetails{}, err
 	}
 	r, err := p.PollUntilDone(ctx, nil)
@@ -151,9 +151,9 @@ func (c *subscriptionClient) CheckCommunicationName(ctx context.Context, ticket,
 	return available(r.CheckNameAvailabilityOutput, err)
 }
 
-func (c *subscriptionClient) CreateCommunication(ctx context.Context, ticket, name string, d armsupport.CommunicationDetails) (armsupport.CommunicationDetails, error) {
+func (c *subscriptionClient) CreateCommunication(ctx context.Context, ticket, name string, d armsupport.CommunicationDetails, noWait bool) (armsupport.CommunicationDetails, error) {
 	p, err := c.comms.BeginCreate(ctx, ticket, name, d, nil)
-	if err != nil {
+	if err != nil || noWait {
 		return armsupport.CommunicationDetails{}, err
 	}
 	r, err := p.PollUntilDone(ctx, nil)
@@ -231,9 +231,9 @@ func (c *tenantClient) CheckName(ctx context.Context, name string, typ armsuppor
 	return available(r.CheckNameAvailabilityOutput, err)
 }
 
-func (c *tenantClient) CreateTicket(ctx context.Context, name string, t armsupport.TicketDetails) (armsupport.TicketDetails, error) {
+func (c *tenantClient) CreateTicket(ctx context.Context, name string, t armsupport.TicketDetails, noWait bool) (armsupport.TicketDetails, error) {
 	p, err := c.tickets.BeginCreate(ctx, name, t, nil)
-	if err != nil {
+	if err != nil || noWait {
 		return armsupport.TicketDetails{}, err
 	}
 	r, err := p.PollUntilDone(ctx, nil)
@@ -266,9 +266,9 @@ func (c *tenantClient) CheckCommunicationName(ctx context.Context, ticket, name 
 	return available(r.CheckNameAvailabilityOutput, err)
 }
 
-func (c *tenantClient) CreateCommunication(ctx context.Context, ticket, name string, d armsupport.CommunicationDetails) (armsupport.CommunicationDetails, error) {
+func (c *tenantClient) CreateCommunication(ctx context.Context, ticket, name string, d armsupport.CommunicationDetails, noWait bool) (armsupport.CommunicationDetails, error) {
 	p, err := c.comms.BeginCreate(ctx, ticket, name, d, nil)
-	if err != nil {
+	if err != nil || noWait {
 		return armsupport.CommunicationDetails{}, err
 	}
 	r, err := p.PollUntilDone(ctx, nil)

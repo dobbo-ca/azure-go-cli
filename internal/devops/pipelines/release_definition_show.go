@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/cdobbyn/azure-go-cli/internal/devops/ado"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"github.com/spf13/cobra"
 )
 
@@ -67,7 +68,7 @@ func releaseDefinitionRunShow(ctx context.Context, cmd *cobra.Command, id int, n
 	if open {
 		if u := releaseWebURL(def); u != "" {
 			if err := ado.OpenBrowser(u); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: failed to open browser: %v\n", err)
+				logger.Notice(cmd.ErrOrStderr(), "warning: failed to open browser: %v", err)
 			}
 		}
 	}

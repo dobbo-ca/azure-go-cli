@@ -151,7 +151,7 @@ var errNoCachedToken = errors.New("Can't find token from MSAL cache.\nTo re-auth
 // that fixes it. Like the Python Azure CLI, commands fail with the AAD reason
 // and that command instead of opening a browser mid-command. Whether a new
 // sign-in fixes it for sure (an MFA challenge, a revoked refresh token) is
-// NeedsInteractiveAuth's call.
+// needsInteractiveAuth's call.
 type LoginRequiredError struct {
 	TenantID string
 	Scopes   []string
