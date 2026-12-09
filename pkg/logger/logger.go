@@ -18,12 +18,14 @@ var (
 	Stdout io.Writer = os.Stdout
 	// level is the level the handler was last built with, so that changing the
 	// output writer doesn't silently reset it.
-	level = slog.LevelInfo
+	level = slog.LevelWarn
+	// baseLevel is the level without --debug: Warn, or Info with --verbose.
+	baseLevel = slog.LevelWarn
 )
 
 func init() {
-	// Initialize with default logger (Info level)
-	SetLogLevel(slog.LevelInfo)
+	// Same default as the Python CLI: warnings and errors only.
+	SetLogLevel(slog.LevelWarn)
 }
 
 // SetLogLevel sets the logging level
@@ -68,10 +70,43 @@ func EnableDebug() {
 	)
 }
 
-// DisableDebug disables debug logging (sets to Info level)
-func DisableDebug() {
-	SetLogLevel(slog.LevelInfo)
+// Reset returns to the default level: warnings and errors only.
+func Reset() {
+	baseLevel = slog.LevelWarn
+	SetLogLevel(slog.LevelWarn)
 	log.SetListener(nil)
+}
+
+// EnableVerbose also shows informational messages (--verbose).
+func EnableVerbose() {
+	baseLevel = slog.LevelInfo
+	SetLogLevel(slog.LevelInfo)
+}
+
+// DisableDebug disables debug logging (back to the --verbose or default level)
+func DisableDebug() {
+	SetLogLevel(baseLevel)
+	log.SetListener(nil)
+}
+
+// OnlyShowErrors hides warnings and informational messages
+// (--only-show-errors).
+func OnlyShowErrors() {
+	baseLevel = slog.LevelError
+	SetLogLevel(slog.LevelError)
+}
+
+// Quiet reports whether warnings are hidden.
+func Quiet() bool {
+	return level >= slog.LevelError
+}
+
+// Notice writes a plain warning or progress line to w, unless Quiet. Use it
+// where the text must not carry the log record format.
+func Notice(w io.Writer, format string, args ...interface{}) {
+	if !Quiet() {
+		fmt.Fprintf(w, format+"\n", args...)
+	}
 }
 
 // Debug logs a debug message

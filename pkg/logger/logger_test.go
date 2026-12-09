@@ -15,7 +15,7 @@ func TestSetOutputRedirectsRecords(t *testing.T) {
 
 	var buf bytes.Buffer
 	SetOutput(&buf)
-	Info("retrieving tenants")
+	Warn("retrieving tenants")
 
 	if !strings.Contains(buf.String(), "retrieving tenants") {
 		t.Fatalf("SetOutput did not redirect the record, got %q", buf.String())
@@ -25,7 +25,7 @@ func TestSetOutputRedirectsRecords(t *testing.T) {
 func TestSetOutputKeepsLevel(t *testing.T) {
 	original := Output
 	t.Cleanup(func() {
-		SetLogLevel(slog.LevelInfo)
+		SetLogLevel(slog.LevelWarn)
 		SetOutput(original)
 	})
 

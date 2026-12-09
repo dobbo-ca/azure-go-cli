@@ -3,10 +3,12 @@ package feature
 import (
   "context"
   "fmt"
+  "os"
 
   "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armfeatures"
   "github.com/cdobbyn/azure-go-cli/pkg/azure"
   "github.com/cdobbyn/azure-go-cli/pkg/config"
+  "github.com/cdobbyn/azure-go-cli/pkg/logger"
   "github.com/cdobbyn/azure-go-cli/pkg/output"
   "github.com/spf13/cobra"
 )
@@ -27,7 +29,7 @@ func Register(ctx context.Context, cmd *cobra.Command, provider, featureName str
     return fmt.Errorf("failed to create features client: %w", err)
   }
 
-  fmt.Printf("Registering feature '%s' for provider '%s'...\n", featureName, provider)
+  logger.Notice(os.Stdout, "Registering feature '%s' for provider '%s'...", featureName, provider)
 
   feature, err := client.Register(ctx, provider, featureName, nil)
   if err != nil {
@@ -36,9 +38,9 @@ func Register(ctx context.Context, cmd *cobra.Command, provider, featureName str
 
   if feature.Properties != nil && feature.Properties.State != nil {
     state := *feature.Properties.State
-    fmt.Printf("Feature registration initiated. State: %s\n", state)
+    logger.Notice(os.Stdout, "Feature registration initiated. State: %s", state)
 
-    if state != "Registered" {
+    if state != "Registered" && !logger.Quiet() {
       fmt.Println("\nNote: Feature registration may take several minutes.")
       fmt.Printf("Check status with: az feat show --provider %s --name %s\n",
         provider, featureName)

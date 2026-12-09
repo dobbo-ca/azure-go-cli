@@ -40,7 +40,7 @@ type BastionOptions struct {
 func Bastion(ctx context.Context, opts BastionOptions) error {
 	// Check dependencies (kubectl only; kubelogin functionality is built in).
 	missing := CheckDependencies()
-	if len(missing) > 0 {
+	if len(missing) > 0 && !logger.Quiet() {
 		fmt.Printf("Warning: The following required tools are not installed: %v\n", missing)
 		fmt.Println("Please install kubectl using: sudo az aks install-cli")
 		fmt.Println()

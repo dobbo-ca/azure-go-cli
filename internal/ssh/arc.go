@@ -277,15 +277,19 @@ func promptYN(ctx context.Context, msg string) (bool, error) {
 // handleRelayConnectionDelay waits out the relay's reconnect delay, or
 // the first ssh attempt fails.
 func handleRelayConnectionDelay(ctx context.Context, message string) error {
+	progress := io.Writer(os.Stderr)
+	if logger.Quiet() {
+		progress = io.Discard
+	}
 	for x := 0; x <= serviceConnectionDelaySecs; x++ {
 		pct := x * 100 / serviceConnectionDelaySecs
-		fmt.Fprintf(os.Stderr, "\r%s: [%-20s] %3d%%", message, strings.Repeat("#", pct/5), pct)
+		fmt.Fprintf(progress, "\r%s: [%-20s] %3d%%", message, strings.Repeat("#", pct/5), pct)
 		if err := sleepCtx(ctx, time.Second); err != nil {
-			fmt.Fprintln(os.Stderr)
+			fmt.Fprintln(progress)
 			return err
 		}
 	}
-	fmt.Fprintf(os.Stderr, "\r%s: complete%s\n", message, strings.Repeat(" ", 24))
+	fmt.Fprintf(progress, "\r%s: complete%s\n", message, strings.Repeat(" ", 24))
 	return nil
 }
 

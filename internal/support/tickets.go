@@ -14,6 +14,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/support/armsupport/v2"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -191,7 +192,7 @@ func printPage[T any](cmd *cobra.Command, items []*T, next *pageToken, systemDat
 		return err
 	}
 	if next != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "WARNING: Token of next page: %s\n", next.encode())
+		logger.Notice(cmd.ErrOrStderr(), "WARNING: Token of next page: %s", next.encode())
 	}
 	return nil
 }

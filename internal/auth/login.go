@@ -334,7 +334,7 @@ func Login(ctx context.Context, o LoginOptions) error {
 // with no subscriptions.
 func discoverSubscriptions(ctx context.Context, cred azcore.TokenCredential, authRecord azidentity.AuthenticationRecord, tenant string, o LoginOptions) ([]azure.TenantInfo, error) {
 	if tenant == "" {
-		logger.Info("Retrieving tenants and subscriptions for the selection...")
+		logger.Notice(os.Stderr, "Retrieving tenants and subscriptions for the selection...")
 		return azure.DiscoverAllSubscriptions(ctx, cred, authRecord)
 	}
 	info := azure.TenantInfo{TenantID: tenant}
@@ -354,7 +354,7 @@ func discoverSubscriptions(ctx context.Context, cred azcore.TokenCredential, aut
 		info.Subscriptions = []config.Subscription{*sub}
 		return []azure.TenantInfo{info}, nil
 	}
-	logger.Info("Retrieving subscriptions for the selection...")
+	logger.Notice(os.Stderr, "Retrieving subscriptions for the selection...")
 	subs, err := azure.DiscoverTenantSubscriptions(ctx, tenant, tenantCred)
 	if err != nil {
 		return nil, err

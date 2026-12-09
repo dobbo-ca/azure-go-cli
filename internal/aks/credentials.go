@@ -12,6 +12,7 @@ import (
 	"github.com/cdobbyn/azure-go-cli/pkg/azure"
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
 	"github.com/cdobbyn/azure-go-cli/pkg/kubeconfig"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 )
 
 type GetCredentialsOptions struct {
@@ -44,7 +45,7 @@ func GetCredentials(ctx context.Context, opts GetCredentialsOptions) error {
 
 	var kubeConfig []byte
 	if opts.Admin {
-		fmt.Fprintf(os.Stderr, "Getting admin credentials...\n")
+		logger.Notice(os.Stderr, "Getting admin credentials...")
 		resp, err := client.ListClusterAdminCredentials(ctx, opts.ResourceGroup, opts.ClusterName, nil)
 		if err != nil {
 			return fmt.Errorf("failed to get admin credentials: %w", err)
@@ -54,7 +55,7 @@ func GetCredentials(ctx context.Context, opts GetCredentialsOptions) error {
 		}
 		kubeConfig = resp.Kubeconfigs[0].Value
 	} else {
-		fmt.Fprintf(os.Stderr, "Getting user credentials...\n")
+		logger.Notice(os.Stderr, "Getting user credentials...")
 		resp, err := client.ListClusterUserCredentials(ctx, opts.ResourceGroup, opts.ClusterName, nil)
 		if err != nil {
 			return fmt.Errorf("failed to get user credentials: %w", err)
@@ -115,12 +116,12 @@ func GetCredentials(ctx context.Context, opts GetCredentialsOptions) error {
 		if err := os.WriteFile(file, kubeConfig, 0600); err != nil {
 			return fmt.Errorf("failed to write kubeconfig: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "Saved kubeconfig to %s\n", file)
+		logger.Notice(os.Stderr, "Saved kubeconfig to %s", file)
 	} else {
 		if err := kubeconfig.Merge(file, kubeConfig); err != nil {
 			return fmt.Errorf("failed to merge kubeconfig: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "Merged \"%s\" as current context in %s\n", effectiveContext, file)
+		logger.Notice(os.Stderr, "Merged \"%s\" as current context in %s", effectiveContext, file)
 	}
 
 	return nil

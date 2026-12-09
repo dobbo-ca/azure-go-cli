@@ -5,6 +5,7 @@ import (
   "os"
   "path/filepath"
 
+  "github.com/cdobbyn/azure-go-cli/pkg/logger"
   "github.com/cdobbyn/azure-go-cli/internal/aks/credplugin"
   "github.com/spf13/cobra"
 )
@@ -43,7 +44,7 @@ explicitly if you have it set.`,
         return err
       }
       if !changed {
-        fmt.Fprintf(os.Stderr, "No convertible entries found in %s; nothing to do.\n", file)
+        logger.Notice(os.Stderr, "No convertible entries found in %s; nothing to do.", file)
         return nil
       }
 
@@ -55,7 +56,7 @@ explicitly if you have it set.`,
       if err := os.Chmod(file, 0600); err != nil {
         return fmt.Errorf("failed to set permissions on %s: %w", file, err)
       }
-      fmt.Fprintf(os.Stderr, "Rewrote %s\n", file)
+      logger.Notice(os.Stderr, "Rewrote %s", file)
       return nil
     },
   }

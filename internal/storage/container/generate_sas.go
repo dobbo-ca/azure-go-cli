@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cdobbyn/azure-go-cli/internal/storage/sas"
+	"github.com/cdobbyn/azure-go-cli/pkg/logger"
 	"github.com/cdobbyn/azure-go-cli/pkg/output"
 	"github.com/spf13/cobra"
 )
@@ -75,7 +76,7 @@ func runGenerateSAS(ctx context.Context, cmd *cobra.Command) error {
 		return fmt.Errorf("--permissions is required unless --policy-name is specified")
 	}
 	if policyName != "" && (permissions != "" || expiryStr != "") {
-		fmt.Fprintln(os.Stderr, "Please do not specify --expiry and --permissions if they are already specified in your policy.")
+		logger.Notice(os.Stderr, "Please do not specify --expiry and --permissions if they are already specified in your policy.")
 	}
 	if authMode != "key" && authMode != "login" {
 		return fmt.Errorf("invalid --auth-mode %q: valid values are key, login", authMode)
