@@ -1,9 +1,13 @@
 package bastion
 
 import (
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/public"
+	"github.com/cdobbyn/azure-go-cli/pkg/config"
 )
 
 func TestSelectAccount(t *testing.T) {
@@ -51,5 +55,29 @@ func TestNeedsInteraction(t *testing.T) {
 		if got := needsInteraction([]byte(body)); got != want {
 			t.Errorf("needsInteraction(%s) = %v, want %v", body, got, want)
 		}
+	}
+}
+
+// On Windows the cache is a DPAPI-encrypted .bin file, so a plain
+// os.ReadFile + json.Unmarshal cannot read it.
+func TestGetRefreshTokenFromCache(t *testing.T) {
+	cache := `{"RefreshToken":{"k1":{"secret":"other-rt","home_account_id":"b.t1"},"k2":{"secret":"alice-rt","home_account_id":"a.t1"}}}`
+	for _, name := range []string{"msal_token_cache-go.json", "msal_token_cache-go.bin"} {
+		t.Run(name, func(t *testing.T) {
+			if strings.HasSuffix(name, ".bin") && runtime.GOOS != "windows" {
+				t.Skip("an encrypted cache can only be read on Windows")
+			}
+			path := filepath.Join(t.TempDir(), name)
+			if err := config.WriteMSALCache(path, []byte(cache)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := getRefreshTokenFromCache(path, public.Account{HomeAccountID: "a.t1"})
+			if err != nil || got != "alice-rt" {
+				t.Fatalf("got %q, %v", got, err)
+			}
+			if _, err := getRefreshTokenFromCache(path, public.Account{HomeAccountID: "none"}); err == nil {
+				t.Fatal("want an error for an unknown account")
+			}
+		})
 	}
 }
