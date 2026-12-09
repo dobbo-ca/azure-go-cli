@@ -440,7 +440,8 @@ func getIDTokenClaimKeys(claims map[string]interface{}) []string {
 func getRefreshTokenFromCache(cacheFile string, account public.Account) (string, error) {
 	logger.Debug("Reading MSAL cache from: %s", cacheFile)
 
-	data, err := os.ReadFile(cacheFile)
+	// ReadMSALCache decrypts the .bin cache that Windows logins write.
+	data, err := config.ReadMSALCache(cacheFile)
 	if err != nil {
 		return "", fmt.Errorf("failed to read cache file: %w", err)
 	}
