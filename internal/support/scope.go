@@ -7,22 +7,10 @@ import (
 )
 
 // Scope says which tenant, and which subscription if any, a client talks to.
-type Scope struct{ TenantID, TenantName, SubscriptionID, SubscriptionName string }
+type Scope struct{ TenantID, SubscriptionID string }
 
 // TenantLevel reports whether the scope has no subscription.
 func (s Scope) TenantLevel() bool { return s.SubscriptionID == "" }
-
-// Label is the header text for the scope.
-func (s Scope) Label() string {
-	tenant := s.TenantName
-	if tenant == "" {
-		tenant = s.TenantID
-	}
-	if s.TenantLevel() {
-		return tenant + " · tenant-level (no subscription)"
-	}
-	return tenant + " · " + s.SubscriptionName + " (" + s.SubscriptionID + ")"
-}
 
 // flagScope resolves the scope from --subscription or the default subscription.
 // The tenant is empty when the subscription is not in the profile.
@@ -32,16 +20,9 @@ func flagScope(cmd *cobra.Command) (Scope, error) {
 	if err != nil {
 		return Scope{}, err
 	}
-	s := Scope{SubscriptionID: sub, SubscriptionName: sub}
+	s := Scope{SubscriptionID: sub}
 	if tenant, err := config.GetTenantID(sub); err == nil {
 		s.TenantID = tenant
-	}
-	if profile, err := config.Load(); err == nil {
-		for _, p := range profile.Subscriptions {
-			if p.ID == sub {
-				s.SubscriptionName = p.Name
-			}
-		}
 	}
 	return s, nil
 }
@@ -56,7 +37,7 @@ func commandClient(cmd *cobra.Command, tenantLevel bool) (c Client, sessionSub s
 	}
 	sessionSub = s.SubscriptionID
 	if tenantLevel {
-		s.SubscriptionID, s.SubscriptionName = "", ""
+		s.SubscriptionID = ""
 	}
 	c, err = NewClient(s)
 	return c, sessionSub, err

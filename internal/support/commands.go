@@ -1,20 +1,13 @@
 package support
 
 import (
-	"errors"
-	"os"
+	"bytes"
+	"encoding/json"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
+
+	"github.com/cdobbyn/azure-go-cli/pkg/output"
 )
-
-// tuiAllowed reports whether the TUI may start: both ends must be a terminal and --no-input unset.
-func tuiAllowed(noInput, stdinTTY, stdoutTTY bool) bool { return !noInput && stdinTTY && stdoutTTY }
-
-func tuiAllowedFor(cmd *cobra.Command) bool {
-	noInput, _ := cmd.Flags().GetBool("no-input")
-	return tuiAllowed(noInput, term.IsTerminal(int(os.Stdin.Fd())), term.IsTerminal(int(os.Stdout.Fd())))
-}
 
 // NewSupportCommand returns the root `az support` command.
 func NewSupportCommand() *cobra.Command {
@@ -23,32 +16,9 @@ func NewSupportCommand() *cobra.Command {
 		Short:        "Manage Azure support tickets",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if tuiAllowedFor(cmd) {
-				return runTUI(cmd)
-			}
-			return cmd.Help()
-		},
+		RunE:         func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
-	cmd.Flags().String("tenant", "", "Tenant ID or name to start the interactive UI in")
-	cmd.Flags().Bool("no-input", false, "Never start the interactive UI")
-
-	tui := &cobra.Command{
-		Use:          "tui",
-		Short:        "Open the interactive support ticket UI",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if !tuiAllowedFor(cmd) {
-				return errors.New("az support tui needs an interactive terminal")
-			}
-			return runTUI(cmd)
-		},
-	}
-	tui.Flags().String("tenant", "", "Tenant ID or name to start the interactive UI in")
-	tui.Flags().Bool("no-input", false, "Never start the interactive UI")
-
-	cmd.AddCommand(tui, newServicesCmd(), newScopeGroup("in-subscription", false), newScopeGroup("no-subscription", true))
+	cmd.AddCommand(newServicesCmd(), newScopeGroup("in-subscription", false), newScopeGroup("no-subscription", true))
 	return cmd
 }
 
@@ -69,11 +39,15 @@ func newScopeGroup(use string, tenantLevel bool) *cobra.Command {
 	return cmd
 }
 
-// group makes a parent command with SilenceUsage set, as cobra only honors it on the executed leaf.
+// group makes a parent command with SilenceUsage set, as cobra only honors it
+// on the executed leaf. Leaves reject positional arguments unless they set Args.
 func group(use, short string, subs ...*cobra.Command) *cobra.Command {
 	cmd := &cobra.Command{Use: use, Short: short, SilenceUsage: true}
 	for _, s := range subs {
 		s.SilenceUsage = true
+		if s.Args == nil && s.Runnable() {
+			s.Args = cobra.NoArgs
+		}
 	}
 	cmd.AddCommand(subs...)
 	return cmd
@@ -85,4 +59,37 @@ func listOrEmpty[T any](items []*T) []*T {
 		return []*T{}
 	}
 	return items
+}
+
+// printFlat prints v (an object or a list of them) as the Python aaz commands
+// do with client_flatten: the keys of "properties" move to the top level.
+// systemData is kept only where the Python output schema has it (chat
+// transcripts, files and file workspaces).
+func printFlat(cmd *cobra.Command, v any, systemData bool) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var x any
+	if err := d.Decode(&x); err != nil {
+		return err
+	}
+	items, ok := x.([]any)
+	if !ok {
+		items = []any{x}
+	}
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		props, _ := m["properties"].(map[string]any)
+		delete(m, "properties")
+		for k, pv := range props {
+			m[k] = pv
+		}
+		if !systemData {
+			delete(m, "systemData")
+		}
+	}
+	return output.PrintJSON(cmd, x)
 }

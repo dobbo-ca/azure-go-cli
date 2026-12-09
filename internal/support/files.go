@@ -13,8 +13,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/support/armsupport/v2"
 	"github.com/spf13/cobra"
-
-	"github.com/cdobbyn/azure-go-cli/pkg/output"
 )
 
 const (
@@ -127,7 +125,7 @@ func newFileCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printPage(cmd, items, next)
+			return printPage(cmd, items, next, true)
 		},
 	}
 	addStr(list, "file-workspace-name", "File workspace name.", true)
@@ -145,7 +143,7 @@ func newFileCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintJSON(cmd, f)
+			return printFlat(cmd, f, true)
 		},
 	}
 	addStr(show, "file-workspace-name", "File workspace name.", true)
@@ -174,7 +172,7 @@ func newFileWorkspaceCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintJSON(cmd, w)
+			return printFlat(cmd, w, true)
 		},
 	}
 	addStr(create, "file-workspace-name", "File workspace name.", true)
@@ -191,7 +189,7 @@ func newFileWorkspaceCmd(tenantLevel bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintJSON(cmd, w)
+			return printFlat(cmd, w, true)
 		},
 	}
 	addStr(show, "file-workspace-name", "File workspace name.", true)

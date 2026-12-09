@@ -367,8 +367,6 @@ func DiscoverAllSubscriptionsFromCache(ctx context.Context) ([]TenantInfo, error
 	return tenantInfos, nil
 }
 
-func needsInteractiveAuth(err error) bool { return NeedsInteractiveAuth(err) }
-
 // failureReason is err without the az login command a LoginRequiredError
 // carries: Python's discovery warnings print only the AAD reason.
 func failureReason(err error) string {
@@ -379,14 +377,14 @@ func failureReason(err error) string {
 	return err.Error()
 }
 
-// NeedsInteractiveAuth reports whether a silent token acquisition failed for a
+// needsInteractiveAuth reports whether a silent token acquisition failed for a
 // reason that interactive sign-in can fix: an MFA challenge (AADSTS50076,
 // 50078, 50079), or a refresh token that expired or was revoked (AADSTS70043
 // sign-in frequency, AADSTS50173 password reset, AADSTS700082 inactivity).
 // All are resolved by
 // re-authenticating the tenant interactively, so the tenant is offered as
 // "requires sign-in".
-func NeedsInteractiveAuth(err error) bool {
+func needsInteractiveAuth(err error) bool {
 	if err == nil {
 		return false
 	}

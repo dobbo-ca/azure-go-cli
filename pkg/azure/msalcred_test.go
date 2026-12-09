@@ -121,13 +121,13 @@ func TestMSALSilentCredential_RevokedRefreshTokenAsksForLogin(t *testing.T) {
 	if strings.Contains(msg, "http call(") {
 		t.Errorf("error leaks the raw MSAL HTTP text: %q", msg)
 	}
-	if !NeedsInteractiveAuth(err) {
-		t.Error("NeedsInteractiveAuth = false for a revoked refresh token")
+	if !needsInteractiveAuth(err) {
+		t.Error("needsInteractiveAuth = false for a revoked refresh token")
 	}
 }
 
 // Every AAD error gets the az login hint, like Python's aad_error_handler,
-// but only those a sign-in surely fixes count as NeedsInteractiveAuth.
+// but only those a sign-in surely fixes count as needsInteractiveAuth.
 func TestMSALSilentCredential_OtherAADErrorsGetLoginHint(t *testing.T) {
 	disabled := `{"error":"invalid_grant","error_description":"AADSTS50057: The user account is disabled.","error_codes":[50057]}`
 	_, err := silentCred(t, disabled, nil).GetToken(context.Background(), policy.TokenRequestOptions{})
@@ -135,8 +135,8 @@ func TestMSALSilentCredential_OtherAADErrorsGetLoginHint(t *testing.T) {
 	if !errors.As(err, &loginErr) {
 		t.Fatalf("want *LoginRequiredError, got %T: %v", err, err)
 	}
-	if NeedsInteractiveAuth(err) {
-		t.Error("NeedsInteractiveAuth = true for a disabled account")
+	if needsInteractiveAuth(err) {
+		t.Error("needsInteractiveAuth = true for a disabled account")
 	}
 
 	badSecret := `{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided.","error_codes":[7000215]}`
