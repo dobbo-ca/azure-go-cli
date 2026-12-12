@@ -49,8 +49,10 @@ func GetAccessToken(cmd *cobra.Command, resource string, scopes []string, subscr
 	var cred azcore.TokenCredential
 	var err error
 	if tenantID != "" {
+		// Shown as is: the managed identity non-current tenant error is
+		// Python's text.
 		if cred, err = tenantCredential(tenantID); err != nil {
-			return fmt.Errorf("failed to get credentials: %w", err)
+			return err
 		}
 	} else {
 		// Its errors are Python's get_subscription messages, shown as is.
