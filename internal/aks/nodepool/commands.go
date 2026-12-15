@@ -68,19 +68,21 @@ func NewNodePoolCommand() *cobra.Command {
 		Use:   "add",
 		Short: "Add a new node pool to an AKS cluster",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			clusterName, _ := cmd.Flags().GetString("cluster-name")
-			nodepoolName, _ := cmd.Flags().GetString("name")
-			resourceGroup, _ := cmd.Flags().GetString("resource-group")
-			nodeCount, _ := cmd.Flags().GetInt32("node-count")
-			vmSize, _ := cmd.Flags().GetString("node-vm-size")
-			return Add(context.Background(), clusterName, nodepoolName, resourceGroup, nodeCount, vmSize)
+			o, err := parseAddFlags(cmd)
+			if err != nil {
+				return err
+			}
+			return Add(context.Background(), o)
 		},
 	}
 	addCmd.Flags().String("cluster-name", "", "AKS cluster name")
 	addCmd.Flags().StringP("name", "n", "", "Node pool name")
 	addCmd.Flags().StringP("resource-group", "g", "", "Resource group name")
-	addCmd.Flags().Int32("node-count", 3, "Number of nodes")
-	addCmd.Flags().String("node-vm-size", "Standard_DS2_v2", "VM size for nodes")
+	addCmd.Flags().Int32P("node-count", "c", 3, "Number of nodes")
+	addCmd.Flags().StringP("node-vm-size", "s", "Standard_DS2_v2", "VM size for nodes")
+	addCmd.Flags().String("mode", "User", "Node pool mode: System or User")
+	addCmd.Flags().StringP("kubernetes-version", "k", "", "Kubernetes version of the node pool (default: the control plane version)")
+	addCmd.Flags().Bool("no-wait", false, "Do not wait for the create operation to complete")
 	addCmd.MarkFlagRequired("cluster-name")
 	addCmd.MarkFlagRequired("name")
 	addCmd.MarkFlagRequired("resource-group")
