@@ -12,7 +12,15 @@ import (
 	"github.com/cdobbyn/azure-go-cli/pkg/config"
 )
 
-func Delete(ctx context.Context, clusterName, nodepoolName, resourceGroup string, noWait bool) error {
+// deleteOptions sends ignore-pod-disruption-budget=true only when requested.
+func deleteOptions(ignorePDB bool) *armcontainerservice.AgentPoolsClientBeginDeleteOptions {
+	if !ignorePDB {
+		return nil
+	}
+	return &armcontainerservice.AgentPoolsClientBeginDeleteOptions{IgnorePodDisruptionBudget: &ignorePDB}
+}
+
+func Delete(ctx context.Context, clusterName, nodepoolName, resourceGroup string, noWait, ignorePDB bool) error {
 	cred, err := azure.GetCredential()
 	if err != nil {
 		return err
@@ -58,7 +66,7 @@ func Delete(ctx context.Context, clusterName, nodepoolName, resourceGroup string
 	fmt.Printf("Deleting node pool '%s'...\n", nodepoolName)
 
 	// Start the delete operation (long-running operation)
-	poller, err := client.BeginDelete(ctx, resourceGroup, clusterName, nodepoolName, nil)
+	poller, err := client.BeginDelete(ctx, resourceGroup, clusterName, nodepoolName, deleteOptions(ignorePDB))
 	if err != nil {
 		return fmt.Errorf("failed to start node pool delete operation: %w", err)
 	}
