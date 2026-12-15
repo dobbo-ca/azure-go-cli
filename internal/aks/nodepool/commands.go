@@ -93,13 +93,15 @@ func NewNodePoolCommand() *cobra.Command {
 			nodepoolName, _ := cmd.Flags().GetString("name")
 			resourceGroup, _ := cmd.Flags().GetString("resource-group")
 			noWait, _ := cmd.Flags().GetBool("no-wait")
-			return Delete(context.Background(), clusterName, nodepoolName, resourceGroup, noWait)
+			ignorePDB, _ := cmd.Flags().GetBool("ignore-pdb")
+			return Delete(context.Background(), clusterName, nodepoolName, resourceGroup, noWait, ignorePDB)
 		},
 	}
 	deleteCmd.Flags().String("cluster-name", "", "AKS cluster name")
 	deleteCmd.Flags().StringP("name", "n", "", "Node pool name")
 	deleteCmd.Flags().StringP("resource-group", "g", "", "Resource group name")
 	deleteCmd.Flags().Bool("no-wait", false, "Do not wait for the delete operation to complete")
+	deleteCmd.Flags().BoolP("ignore-pdb", "i", false, "Delete pods on the node pool without honoring Pod Disruption Budgets")
 	deleteCmd.MarkFlagRequired("cluster-name")
 	deleteCmd.MarkFlagRequired("name")
 	deleteCmd.MarkFlagRequired("resource-group")
