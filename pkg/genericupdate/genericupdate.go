@@ -87,7 +87,7 @@ func parsePath(path string) ([]segment, error) {
 
 // parseValue tries to JSON-unmarshal value; falls back to a plain string.
 func parseValue(value string) interface{} {
-  var v interface{}
+  var v interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
   if err := json.Unmarshal([]byte(value), &v); err == nil {
     return v
   }

@@ -104,7 +104,7 @@ func runWait(cmd *cobra.Command, args []string) error {
     case custom != "":
       if getErr == nil {
         body, _ := json.Marshal(resp.GenericResource)
-        var parsed interface{}
+        var parsed interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
         json.Unmarshal(body, &parsed)
         result, jerr := jmespath.Search(custom, parsed)
         if jerr != nil {

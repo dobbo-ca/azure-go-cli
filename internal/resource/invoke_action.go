@@ -115,7 +115,7 @@ func runInvokeAction(cmd *cobra.Command, args []string) error {
     fmt.Fprintf(cmd.OutOrStdout(), "Action %s completed (status %s)\n", action, resp.Status)
     return nil
   }
-  var parsed interface{}
+  var parsed interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
   if err := json.Unmarshal(data, &parsed); err != nil {
     fmt.Fprintln(cmd.OutOrStdout(), string(data))
     return nil

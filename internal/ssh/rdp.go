@@ -157,7 +157,7 @@ func startSSHTunnel(s *session) (*tunnel, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	cmd := exec.Command(sshPath, command...)
+	cmd := exec.Command(sshPath, command...) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- local CLI runs ssh with the invoking user's own arguments
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, pw
 	if err := cmd.Start(); err != nil {
@@ -280,7 +280,7 @@ func callRDP(ctx context.Context, localPort int) error {
 	}
 	successf("Launching Remote Desktop Connection")
 	successf("To close this session, close the Remote Desktop Connection window.")
-	cmd := exec.Command(rdpPath, "/v:localhost:"+strconv.Itoa(localPort))
+	cmd := exec.Command(rdpPath, "/v:localhost:"+strconv.Itoa(localPort)) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- fixed system binary, numeric port
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	if err := cmd.Start(); err != nil {
 		return err

@@ -96,13 +96,13 @@ func readJSONInput(raw string) (interface{}, error) {
     if err != nil {
       return nil, err
     }
-    var v interface{}
+    var v interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
     if err := json.Unmarshal(data, &v); err != nil {
       return nil, err
     }
     return v, nil
   }
-  var v interface{}
+  var v interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
   if err := json.Unmarshal([]byte(raw), &v); err != nil {
     return nil, err
   }

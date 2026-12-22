@@ -14,7 +14,7 @@ func pyShape(v interface{}) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out interface{}
+	var out interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil, err
 	}
