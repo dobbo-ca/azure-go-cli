@@ -71,7 +71,7 @@ func createSSHKeyfile(priv, clientFolder string) error {
 	}
 	args := []string{"-f", priv, "-t", "rsa", "-q", "-N", ""}
 	logger.Debug("Running ssh-keygen command %s %s", keygen, strings.Join(args, " "))
-	cmd := exec.Command(keygen, args...)
+	cmd := exec.Command(keygen, args...) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- local CLI runs ssh-keygen for the invoking user, no shell
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError

@@ -317,7 +317,7 @@ func RunCommand(ctx context.Context, kubeconfigPath, command string) error {
 	logger.Debug("Executable: %s", execPath)
 	logger.Debug("Args: %v", args)
 
-	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd := exec.CommandContext(ctx, executable, args...) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- running the user's own command is the feature
 	cmd.Env = append(os.Environ(), fmt.Sprintf("KUBECONFIG=%s", kubeconfigPath))
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

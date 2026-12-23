@@ -148,7 +148,7 @@ func startSSHConnection(ctx context.Context, s *session, deleteKeys, deleteCert 
 				return exitCode, err
 			}
 		}
-		cmd := exec.Command(sshPath, command...)
+		cmd := exec.Command(sshPath, command...) // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- local CLI runs ssh with the invoking user's own arguments
 		cmd.Env = env
 		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
 		delayError := false

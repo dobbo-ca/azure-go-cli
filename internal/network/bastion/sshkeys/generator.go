@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	rsaKeySize     = 2048
+	rsaKeySize     = 3072
 	privateKeyPerm = 0600
 	publicKeyPerm  = 0644
 )

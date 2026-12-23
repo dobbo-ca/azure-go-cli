@@ -68,9 +68,9 @@ func Update(ctx context.Context, cmd *cobra.Command, name, resourceGroup string,
 		return fmt.Errorf("failed to update route table: %w", err)
 	}
 
-	shaped, err := pyShape(result.RouteTable)
+	shaped, err := pyShape([]*armnetwork.RouteTable{&result.RouteTable})
 	if err != nil {
 		return err
 	}
-	return output.PrintJSON(cmd, shaped)
+	return output.PrintJSON(cmd, shaped[0])
 }

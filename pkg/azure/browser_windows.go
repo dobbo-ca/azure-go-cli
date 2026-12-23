@@ -24,7 +24,7 @@ func openURLViaEdge(url string) error {
 	if err != nil {
 		return browser.OpenURL(url)
 	}
-	if err := exec.Command(edge, url).Start(); err != nil {
+	if err := exec.Command(edge, url).Start(); err != nil { // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- Edge resolved locally, no shell
 		return browser.OpenURL(url)
 	}
 	return nil

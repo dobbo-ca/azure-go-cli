@@ -32,9 +32,9 @@ func Show(ctx context.Context, cmd *cobra.Command, name, resourceGroup string) e
 		return fmt.Errorf("failed to get route table: %w", err)
 	}
 
-	shaped, err := pyShape(resp.RouteTable)
+	shaped, err := pyShape([]*armnetwork.RouteTable{&resp.RouteTable})
 	if err != nil {
 		return err
 	}
-	return output.PrintJSON(cmd, shaped)
+	return output.PrintJSON(cmd, shaped[0])
 }

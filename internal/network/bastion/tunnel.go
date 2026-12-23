@@ -398,7 +398,7 @@ func handleConnection(ctx context.Context, tcpConn net.Conn, bastionEndpoint, ws
 		bufferConfig.ConnReadBufferSize, bufferConfig.ConnWriteBufferSize)
 
 	logger.Debug("Dialing WebSocket...")
-	wsConn, resp, err := dialer.DialContext(ctx, wsURL, nil)
+	wsConn, resp, err := dialer.DialContext(ctx, wsURL, nil) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- resp is set on a failed handshake and nil-checked
 	if err != nil {
 		logger.Debug("WebSocket connection failed: %v", err)
 		if resp != nil {
