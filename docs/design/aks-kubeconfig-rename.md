@@ -3,9 +3,6 @@
 `az aks get-credentials` and `az aks bastion` can rename every identifier in the
 kubeconfig they produce. This is a Go-CLI-only capability.
 
-Original design history: [2026-05-11 spec](../superpowers/specs/2026-05-11-aks-kubeconfig-context-regex-design.md),
-[plan](../superpowers/plans/2026-05-11-aks-kubeconfig-context-regex.md).
-
 ## Purpose
 
 Customer clusters often share one name (for example `appcluster-prod-usw2-k8s-20251209`).

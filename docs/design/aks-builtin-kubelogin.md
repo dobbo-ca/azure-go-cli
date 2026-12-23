@@ -12,7 +12,7 @@ Python azure-cli differs:
 
 Here, `get-credentials` rewrites the kubeconfig itself, `install-cli` installs only kubectl, and the exec entry calls back into this binary.
 
-History and goals: [2026-05-14-bake-in-kubelogin-design.md](../superpowers/specs/2026-05-14-bake-in-kubelogin-design.md) and the [plan](../superpowers/plans/2026-05-14-bake-in-kubelogin.md). This doc describes the code as it stands.
+This doc describes the code as it stands.
 
 ## Data flow
 

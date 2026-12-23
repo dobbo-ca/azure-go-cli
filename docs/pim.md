@@ -16,7 +16,7 @@ az pim list --output json
 az pim activate resource \
   --role Contributor \
   --scope "Acme Corp/Acme Production" \
-  --ticket Jira:TEC-1234 \
+  --ticket Jira:PROJ-1234 \
   --justification "Investigating incident INC-9999" \
   --duration 60
 ```
@@ -34,7 +34,7 @@ When juggling several customers in parallel terminals, combine PIM with `AZ_SESS
 export AZ_SESSION=acme
 az login
 az pim activate resource --role Contributor --scope "Acme Corp/Acme Production" \
-  --ticket Jira:TEC-1234 --justification "ticket investigation" --duration 60 \
+  --ticket Jira:PROJ-1234 --justification "ticket investigation" --duration 60 \
   --set-subscription
 az aks bastion -n acme-cluster -g acme-rg --bastion /subscriptions/.../bastionHosts/acme-bastion
 
@@ -42,7 +42,7 @@ az aks bastion -n acme-cluster -g acme-rg --bastion /subscriptions/.../bastionHo
 export AZ_SESSION=beta
 az login
 az pim activate resource --role Contributor --scope "Beta Inc/Beta Production" \
-  --ticket Jira:TEC-1250 --justification "scheduled maintenance" --duration 90
+  --ticket Jira:PROJ-1250 --justification "scheduled maintenance" --duration 90
 ```
 
 `az pim` inherits `AZ_SESSION` automatically through the shared MSAL credential — there is no PIM-specific flag for session isolation. See the [`AZ_SESSION` section](user-guide.md#parallel-sign-ins-with-az_session) of the user guide for how the per-session profile and token cache files are named.
@@ -58,7 +58,7 @@ az pim activate resource --role Contributor --scope "Beta Inc/Beta Production" \
    ```bash
    az pim activate resource --role Contributor \
      --scope /subscriptions/aaaa1111-0000-0000-0000-000000000000 \
-     --ticket Jira:TEC-1234 --justification "..." --duration 60
+     --ticket Jira:PROJ-1234 --justification "..." --duration 60
    ```
 
 2. **Subscription UUID** — expanded to `/subscriptions/<UUID>`. Convenient when pasting from `az account list` output.
@@ -66,7 +66,7 @@ az pim activate resource --role Contributor --scope "Beta Inc/Beta Production" \
    ```bash
    az pim activate resource --role Contributor \
      --scope aaaa1111-0000-0000-0000-000000000000 \
-     --ticket Jira:TEC-1234 --justification "..." --duration 60
+     --ticket Jira:PROJ-1234 --justification "..." --duration 60
    ```
 
 3. **`tenant-name/subscription-name[/resource-group]`** — looked up against your eligible-assignments list and local subscription cache. Use this when a subscription name is ambiguous across tenants (e.g. two customers both have an "Acme Production" sub):
@@ -74,7 +74,7 @@ az pim activate resource --role Contributor --scope "Beta Inc/Beta Production" \
    ```bash
    az pim activate resource --role Contributor \
      --scope "Acme Corp/Acme Production" \
-     --ticket Jira:TEC-1234 --justification "..." --duration 60
+     --ticket Jira:PROJ-1234 --justification "..." --duration 60
    ```
 
    For a resource-group scope, append a third segment:
@@ -82,7 +82,7 @@ az pim activate resource --role Contributor --scope "Beta Inc/Beta Production" \
    ```bash
    az pim activate resource --role Owner \
      --scope "Acme Corp/Acme Production/network-rg" \
-     --ticket Jira:TEC-1234 --justification "..." --duration 60
+     --ticket Jira:PROJ-1234 --justification "..." --duration 60
    ```
 
 4. **Bare subscription name** — accepted only if it matches exactly one entry in your eligible list. Most ergonomic when subscription names are already globally unique to you.
@@ -90,7 +90,7 @@ az pim activate resource --role Contributor --scope "Beta Inc/Beta Production" \
    ```bash
    az pim activate resource --role Contributor \
      --scope "Acme Production" \
-     --ticket Jira:TEC-1234 --justification "..." --duration 60
+     --ticket Jira:PROJ-1234 --justification "..." --duration 60
    ```
 
 If a bare name matches in two tenants, you get an error listing the candidates and a hint to disambiguate with form 3.
@@ -108,7 +108,7 @@ Error: Azure rejected the activation request during validation; check role, scop
 Common reasons:
 
 - **Duration exceeds the policy maximum.** Each PIM-enabled role has a max activation duration configured by the tenant admin (commonly 1, 4, or 8 hours). Activating for longer than allowed is rejected.
-- **Ticket required but missing or malformed.** Some PIM policies require both a ticket system and number. `--ticket Jira:TEC-1234` parses to system=`Jira`, number=`TEC-1234`; a value without `:` parses as a number with empty system, which fails policy checks that require a system.
+- **Ticket required but missing or malformed.** Some PIM policies require both a ticket system and number. `--ticket Jira:PROJ-1234` parses to system=`Jira`, number=`PROJ-1234`; a value without `:` parses as a number with empty system, which fails policy checks that require a system.
 - **Role not actually eligible.** If your role assignment was removed since the last `az pim list`, validation surfaces the staleness.
 - **Justification too short.** Some policies require a minimum justification length.
 

@@ -52,7 +52,7 @@ Set `AZ_SESSION=<name>` to give a terminal its own profile and token cache, so s
 export AZ_SESSION=customer-a
 az login                 # (default sign-in mode) ~/.azure/azureProfile-go-customer-a.json, ~/.azure/msal_token_cache-go-customer-a.json
 az pim activate resource --role Contributor --scope "Acme Corp/Acme Production" \
-  --ticket Jira:TEC-1234 --justification "Investigating INC-9999" --duration 60 \
+  --ticket Jira:PROJ-1234 --justification "Investigating INC-9999" --duration 60 \
   --set-subscription
 az aks bastion -n acme-cluster -g acme-rg --bastion /subscriptions/.../bastionHosts/acme-bastion
 
@@ -386,7 +386,7 @@ az pim list --output json
 az pim activate resource \
   --role Contributor \
   --scope "Acme Production" \
-  --ticket Jira:TEC-1234 \
+  --ticket Jira:PROJ-1234 \
   --justification "Investigating incident INC-9999" \
   --duration 60 \
   --set-subscription

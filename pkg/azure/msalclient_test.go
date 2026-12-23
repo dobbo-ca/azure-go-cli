@@ -84,7 +84,7 @@ func TestWithAgenticSession(t *testing.T) {
 func TestMSALInteractiveCredential_SavedAccountSilentOnly(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("AZ_SESSION", "")
-	const otherHomeID = "00000000-0000-0000-0000-0000000000bb.d4cc8940-0000-0000-0000-000000000000"
+	const otherHomeID = "00000000-0000-0000-0000-0000000000bb.00000000-0000-0000-0000-000000000002"
 	twoAccounts := `{
 		"Account": {
 			"a": {"home_account_id": "` + otherHomeID + `", "environment": "login.microsoftonline.com", "realm": "organizations", "local_account_id": "00000000-0000-0000-0000-0000000000bb", "username": "other@example.com", "authority_type": "MSSTS"},

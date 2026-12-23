@@ -1,6 +1,6 @@
 # az support: support tickets
 
-Package: `internal/support`. User docs: [docs/user-guide.md](../user-guide.md#support-tickets-az-support). Original spec and plan: [spec](../superpowers/specs/2026-11-23-az-support-design.md), [plan](../superpowers/plans/2026-11-24-az-support.md).
+Package: `internal/support`. User docs: [docs/user-guide.md](../user-guide.md#support-tickets-az-support).
 
 ## Purpose
 

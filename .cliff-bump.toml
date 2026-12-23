@@ -1,7 +1,7 @@
 # Release-gating config used ONLY by `git cliff --bumped-version`.
 # tag_pattern excludes prerelease tags (X.Y.Z-beta.N) so beta tags never become
 # the bump base; v? makes it prefix-agnostic (bare 0.4.0 and v0.4.0 both work).
-# Gate (Proscia TEC-3571): feat->minor, fix/perf/revert/chore->patch, !->major,
+# Gate: feat->minor, fix/perf/revert/chore->patch, !->major,
 # docs/style/refactor/test/ci/build-> no release.
 [git]
 tag_pattern = "^v?[0-9]+\\.[0-9]+\\.[0-9]+$"

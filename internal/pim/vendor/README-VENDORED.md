@@ -6,7 +6,7 @@ License: MIT (see `LICENSE` in this directory)
 
 ## Local modifications
 
-The following changes are applied across Tasks 1–4 of `docs/superpowers/plans/2026-05-14-pim.md`. All five core modifications (items 1–5) are now applied. To re-sync from upstream, re-apply these in order:
+The following changes are applied to the upstream code. All five core modifications (items 1–5) are now applied. To re-sync from upstream, re-apply these in order:
 
 1. `client.go`, `utils.go`: all `os.Exit(1)` calls replaced with returned errors. Exported functions that previously returned `*T` now return `(*T, error)`. The `Client` interface and `AzureClient` methods were updated to match.
 2. `client.go`, `utils.go`: `log/slog` calls replaced with our `pkg/logger` equivalents (`logger.Debug`, `logger.Info`, `logger.Error`).
