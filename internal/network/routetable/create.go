@@ -52,9 +52,9 @@ func Create(ctx context.Context, cmd *cobra.Command, name, resourceGroup, locati
 		return fmt.Errorf("failed to create route table: %w", err)
 	}
 
-	shaped, err := pyShape(result.RouteTable)
+	shaped, err := pyShape([]*armnetwork.RouteTable{&result.RouteTable})
 	if err != nil {
 		return err
 	}
-	return output.PrintJSON(cmd, shaped)
+	return output.PrintJSON(cmd, shaped[0])
 }

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	rsaKeySize     = 2048
+	rsaKeySize     = 3072
 	privateKeyPerm = 0600
 	publicKeyPerm  = 0644
 )
@@ -39,7 +39,7 @@ func GenerateKeyPair(keysFolder string) (*KeyPair, error) {
 
 	// Generate RSA private key
 	logger.Debug("Generating %d-bit RSA key pair...", rsaKeySize)
-	privateKey, err := rsa.GenerateKey(rand.Reader, rsaKeySize) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_rsa_key.use-of-weak-rsa-key -- 2048-bit RSA is what AAD SSH certificates use
+	privateKey, err := rsa.GenerateKey(rand.Reader, rsaKeySize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate RSA key: %w", err)
 	}

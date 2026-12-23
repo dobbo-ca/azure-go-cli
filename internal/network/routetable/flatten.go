@@ -4,26 +4,23 @@ import (
 	"encoding/json"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 )
 
 // pyShape converts SDK models to the shape Python az prints, so the same
 // --query expressions work: "properties" is lifted into its parent and
 // resourceGroup is added, on the table and on each route and subnet.
-func pyShape(v interface{}) (interface{}, error) {
-	b, err := json.Marshal(v)
+func pyShape(tables []*armnetwork.RouteTable) ([]map[string]interface{}, error) {
+	b, err := json.Marshal(tables)
 	if err != nil {
 		return nil, err
 	}
-	var out interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
+	var out []map[string]interface{}
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil, err
 	}
-	if list, ok := out.([]interface{}); ok {
-		for _, item := range list {
-			flattenTable(item)
-		}
-	} else {
-		flattenTable(out)
+	for _, table := range out {
+		flattenTable(table)
 	}
 	return out, nil
 }

@@ -51,8 +51,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 
   var resource armresources.GenericResource
   if isFull {
-    raw, _ := json.Marshal(body)
-    if err := json.Unmarshal(raw, &resource); err != nil {
+    if err := json.Unmarshal(body, &resource); err != nil {
       return fmt.Errorf("--properties as full object: %w", err)
     }
   } else {
@@ -90,20 +89,16 @@ func runCreate(cmd *cobra.Command, args []string) error {
 
 // readJSONInput parses raw as JSON; if raw begins with '@', reads from the
 // referenced file path first.
-func readJSONInput(raw string) (interface{}, error) {
+func readJSONInput(raw string) (json.RawMessage, error) {
+  data := []byte(raw)
   if strings.HasPrefix(raw, "@") {
-    data, err := os.ReadFile(raw[1:])
-    if err != nil {
+    var err error
+    if data, err = os.ReadFile(raw[1:]); err != nil {
       return nil, err
     }
-    var v interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
-    if err := json.Unmarshal(data, &v); err != nil {
-      return nil, err
-    }
-    return v, nil
   }
-  var v interface{} // nosemgrep: go.lang.security.deserialization.unsafe-deserialization-interface.go-unsafe-deserialization-interface -- encoding/json builds only basic types
-  if err := json.Unmarshal([]byte(raw), &v); err != nil {
+  var v json.RawMessage
+  if err := json.Unmarshal(data, &v); err != nil {
     return nil, err
   }
   return v, nil
