@@ -40,7 +40,7 @@ func TestKubeconfigOmitsAZSessionWhenUnset(t *testing.T) {
 
 func TestWriteKubeconfig_EffectiveNameRenamesAllPositions(t *testing.T) {
   tmp := t.TempDir() + "/config"
-  if err := WriteKubeconfig(tmp, "acme-prod-usw2-k8s-20251209", "myfqdn", 12345, false); err != nil {
+  if err := WriteKubeconfig(tmp, "acme-prod-example-k8s", "myfqdn", 12345, false); err != nil {
     t.Fatal(err)
   }
   data, err := os.ReadFile(tmp)
@@ -50,11 +50,11 @@ func TestWriteKubeconfig_EffectiveNameRenamesAllPositions(t *testing.T) {
   got := string(data)
 
   mustContain := []string{
-    "name: acme-prod-usw2-k8s-20251209",
-    "cluster: acme-prod-usw2-k8s-20251209",
-    "user: clusterUser_acme-prod-usw2-k8s-20251209",
-    "current-context: acme-prod-usw2-k8s-20251209",
-    "- name: clusterUser_acme-prod-usw2-k8s-20251209",
+    "name: acme-prod-example-k8s",
+    "cluster: acme-prod-example-k8s",
+    "user: clusterUser_acme-prod-example-k8s",
+    "current-context: acme-prod-example-k8s",
+    "- name: clusterUser_acme-prod-example-k8s",
   }
   for _, s := range mustContain {
     if !strings.Contains(got, s) {

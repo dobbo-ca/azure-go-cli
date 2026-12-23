@@ -5,7 +5,7 @@ kubeconfig they produce. This is a Go-CLI-only capability.
 
 ## Purpose
 
-Customer clusters often share one name (for example `appcluster-prod-usw2-k8s-20251209`).
+Customer clusters often share one name (for example `appcluster-prod-example-k8s`).
 Merging several of them into `~/.kube/config` collides: `Merge` keys clusters, contexts
 and users by `name`, so the last one wins. Renaming at generation time gives each a
 distinct set of identifiers.

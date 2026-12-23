@@ -209,7 +209,7 @@ az aks bastion --name my-cluster --resource-group my-rg \
 #### Renaming kubeconfig identifiers
 
 ```bash
-az aks get-credentials -n appcluster-prod-usw2-k8s-20251209 -g my-rg \
+az aks get-credentials -n appcluster-prod-example-k8s -g my-rg \
   --context-regex '^appcluster-(.+)$' --context-replacement 'acme-$1'
 ```
 
