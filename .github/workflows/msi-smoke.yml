@@ -13,11 +13,12 @@ name: MSI Smoke Test
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'packaging/windows/**'
-      - '.github/workflows/msi-smoke.yml'
-      - 'Makefile'
+  workflow_call:
+    inputs:
+      ref:
+        description: PR head to test (set by pr.yml)
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -35,6 +36,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -42,13 +46,15 @@ jobs:
           cache: false
 
       - name: Build two windows/amd64 binaries
+        env:
+          COMMIT: ${{ inputs.ref || github.sha }}
         run: |
           set -euo pipefail
           # The two builds differ only in the stamped version, so the smoke job
           # can tell "the new payload landed" from "the old one stayed put".
           for v in "$OLD_VERSION" "$NEW_VERSION"; do
             GOOS=windows GOARCH=amd64 go build \
-              -ldflags "-X main.version=${v} -X main.commit=${GITHUB_SHA} -X main.date=smoke" \
+              -ldflags "-X main.version=${v} -X main.commit=${COMMIT} -X main.date=smoke" \
               -o "stage/${v}/az.exe" ./cmd/az/main.go
           done
 

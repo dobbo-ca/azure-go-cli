@@ -1,0 +1,35 @@
+# Default branch: saves the Go cache that /ci restores. GitHub removes a cache that nothing reads
+# for 7 days: then run this by hand.
+name: ci-cache
+on:
+  push:
+    branches: [main]
+    paths: [go.mod, go.sum, .github/workflows/ci-cache.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: go test -run '^$' ./...
+        shell: bash
+      # The cross-build and govulncheck jobs share the Linux cache key.
+      - if: runner.os == 'Linux'
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          for t in windows/amd64 windows/arm64 darwin/arm64 linux/arm64; do
+            GOOS="${t%/*}" GOARCH="${t#*/}" go build -o /dev/null ./cmd/az
+          done
