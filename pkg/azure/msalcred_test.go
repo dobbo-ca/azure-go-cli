@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	testTenant = "729c6ac2-4fef-4db3-bae0-25ccb8bd9902"
-	testHomeID = "00000000-0000-0000-0000-0000000000aa.d4cc8940-0000-0000-0000-000000000000"
+	testTenant = "00000000-0000-0000-0000-000000000001"
+	testHomeID = "00000000-0000-0000-0000-0000000000aa.00000000-0000-0000-0000-000000000002"
 )
 
 // revokedGrantBody is the token endpoint reply after a password reset

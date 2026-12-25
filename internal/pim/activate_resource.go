@@ -44,7 +44,7 @@ func newActivateResourceCmd() *cobra.Command {
 	}
 	cmd.Flags().String("role", "", "role display name (e.g. Contributor)")
 	cmd.Flags().String("scope", "", "subscription scope: ARM path, UUID, tenant/sub, or sub name")
-	cmd.Flags().String("ticket", "", "ticket reference: SYSTEM:NUMBER (e.g. Jira:TEC-1234)")
+	cmd.Flags().String("ticket", "", "ticket reference: SYSTEM:NUMBER (e.g. Jira:PROJ-1234)")
 	cmd.Flags().String("justification", "", "reason for activation")
 	cmd.Flags().Int("duration", 0, "activation duration in minutes")
 	cmd.Flags().Bool("set-subscription", false, "set the activated subscription as the default after activation")

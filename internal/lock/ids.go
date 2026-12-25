@@ -73,12 +73,12 @@ func scopeFromIDParts(p lockIDParts) lockScope {
 // buildPrecheckIndex drains the subscription-wide lock list once and indexes the
 // parsed IDs by lock name. This is the listing half of
 // _validate_lock_params_match_lock, hoisted out of the per-target loop: azure-cli
-// lists subscription-wide on every show/delete/update, and the spec accepted one
+// lists subscription-wide on every show/delete/update, and this port accepts one
 // such list per invocation — not one per --ids entry. Reuses the caller's client
 // rather than rebuilding it (which would re-read config from disk each time).
 //
 // This costs a subscription-wide list and needs subscription-wide lock-read
-// permission. That trade was made deliberately; see the spec.
+// permission. That trade was made deliberately.
 func buildPrecheckIndex(ctx context.Context, client *armlocks.ManagementLocksClient) (map[string][]lockIDParts, error) {
   index := map[string][]lockIDParts{}
   p := client.NewListAtSubscriptionLevelPager(nil)

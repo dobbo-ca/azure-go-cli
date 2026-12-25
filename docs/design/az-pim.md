@@ -1,6 +1,6 @@
 # az pim: list and activate PIM resource role assignments
 
-Package: `internal/pim`. User docs: [docs/pim.md](../pim.md). Original design and plan: [spec](../superpowers/specs/2026-05-14-pim-design.md), [plan](../superpowers/plans/2026-05-14-pim.md).
+Package: `internal/pim`. User docs: [docs/pim.md](../pim.md).
 
 ## Purpose
 

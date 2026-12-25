@@ -12,15 +12,15 @@ clusters:
 - cluster:
     server: https://example.hcp.eastus.azmk8s.io:443
     certificate-authority-data: AAAA
-  name: appcluster-prod-usw2-k8s-20251209
+  name: appcluster-prod-example-k8s
 contexts:
 - context:
-    cluster: appcluster-prod-usw2-k8s-20251209
-    user: clusterUser_appcluster-prod-usw2-k8s-20251209
-  name: appcluster-prod-usw2-k8s-20251209
-current-context: appcluster-prod-usw2-k8s-20251209
+    cluster: appcluster-prod-example-k8s
+    user: clusterUser_appcluster-prod-example-k8s
+  name: appcluster-prod-example-k8s
+current-context: appcluster-prod-example-k8s
 users:
-- name: clusterUser_appcluster-prod-usw2-k8s-20251209
+- name: clusterUser_appcluster-prod-example-k8s
   user:
     token: redacted
 `
@@ -34,10 +34,10 @@ func TestRenameByRegex_BasicSubstring(t *testing.T) {
 	got := string(out)
 
 	mustContain := []string{
-		"name: acme-prod-usw2-k8s-20251209",
-		"cluster: acme-prod-usw2-k8s-20251209",
-		"user: clusterUser_acme-prod-usw2-k8s-20251209",
-		"current-context: acme-prod-usw2-k8s-20251209",
+		"name: acme-prod-example-k8s",
+		"cluster: acme-prod-example-k8s",
+		"user: clusterUser_acme-prod-example-k8s",
+		"current-context: acme-prod-example-k8s",
 	}
 	for _, s := range mustContain {
 		if !strings.Contains(got, s) {
@@ -55,15 +55,15 @@ clusters:
 - cluster:
     server: https://example.hcp.eastus.azmk8s.io:443
     certificate-authority-data: AAAA
-  name: appcluster-prod-usw2-k8s-20251209
+  name: appcluster-prod-example-k8s
 contexts:
 - context:
-    cluster: appcluster-prod-usw2-k8s-20251209
-    user: clusterAdmin_appcluster-prod-usw2-k8s-20251209
-  name: appcluster-prod-usw2-k8s-20251209-admin
-current-context: appcluster-prod-usw2-k8s-20251209-admin
+    cluster: appcluster-prod-example-k8s
+    user: clusterAdmin_appcluster-prod-example-k8s
+  name: appcluster-prod-example-k8s-admin
+current-context: appcluster-prod-example-k8s-admin
 users:
-- name: clusterAdmin_appcluster-prod-usw2-k8s-20251209
+- name: clusterAdmin_appcluster-prod-example-k8s
   user:
     token: redacted
 `
@@ -75,10 +75,10 @@ func TestRenameByRegex_CaptureGroup(t *testing.T) {
 		t.Fatalf("RenameByRegex returned error: %v", err)
 	}
 	got := string(out)
-	if !strings.Contains(got, "acme-prod-usw2-k8s-20251209") {
-		t.Errorf("expected capture-group replacement to produce acme-prod-usw2-k8s-20251209\n--- got ---\n%s", got)
+	if !strings.Contains(got, "acme-prod-example-k8s") {
+		t.Errorf("expected capture-group replacement to produce acme-prod-example-k8s\n--- got ---\n%s", got)
 	}
-	if !strings.Contains(got, "clusterUser_acme-prod-usw2-k8s-20251209") {
+	if !strings.Contains(got, "clusterUser_acme-prod-example-k8s") {
 		t.Errorf("expected user prefix preserved with renamed suffix\n--- got ---\n%s", got)
 	}
 }
@@ -86,7 +86,7 @@ func TestRenameByRegex_CaptureGroup(t *testing.T) {
 func TestRenameByRegex_AnchoredPattern(t *testing.T) {
 	// Anchored pattern matches the bare cluster name only. It must still
 	// propagate to user/context fields that contain that name as a substring.
-	pattern := regexp.MustCompile(`^appcluster-prod-usw2-k8s-20251209$`)
+	pattern := regexp.MustCompile(`^appcluster-prod-example-k8s$`)
 	out, err := RenameByRegex([]byte(sampleUserKubeconfig), pattern, "mycluster")
 	if err != nil {
 		t.Fatalf("RenameByRegex returned error: %v", err)
@@ -113,7 +113,7 @@ func TestRenameByRegex_AdminPrefixPreserved(t *testing.T) {
 		t.Fatalf("RenameByRegex returned error: %v", err)
 	}
 	got := string(out)
-	if !strings.Contains(got, "clusterAdmin_acme-prod-usw2-k8s-20251209") {
+	if !strings.Contains(got, "clusterAdmin_acme-prod-example-k8s") {
 		t.Errorf("expected clusterAdmin_ prefix preserved\n--- got ---\n%s", got)
 	}
 	if strings.Contains(got, "appcluster") {
@@ -127,7 +127,7 @@ func TestRenameByRegex_NoMatchReturnsSemanticEquivalent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenameByRegex returned error: %v", err)
 	}
-	if !strings.Contains(string(out), "appcluster-prod-usw2-k8s-20251209") {
+	if !strings.Contains(string(out), "appcluster-prod-example-k8s") {
 		t.Errorf("expected original cluster name unchanged when regex does not match")
 	}
 }
@@ -139,10 +139,10 @@ func TestRenameByRegex_EmptyReplacement(t *testing.T) {
 		t.Fatalf("RenameByRegex returned error: %v", err)
 	}
 	got := string(out)
-	if !strings.Contains(got, "name: prod-usw2-k8s-20251209") {
+	if !strings.Contains(got, "name: prod-example-k8s") {
 		t.Errorf("expected 'appcluster-' prefix stripped\n--- got ---\n%s", got)
 	}
-	if !strings.Contains(got, "clusterUser_prod-usw2-k8s-20251209") {
+	if !strings.Contains(got, "clusterUser_prod-example-k8s") {
 		t.Errorf("expected user prefix preserved with stripped cluster name\n--- got ---\n%s", got)
 	}
 }

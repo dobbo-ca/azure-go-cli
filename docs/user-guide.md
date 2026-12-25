@@ -52,7 +52,7 @@ Set `AZ_SESSION=<name>` to give a terminal its own profile and token cache, so s
 export AZ_SESSION=customer-a
 az login                 # (default sign-in mode) ~/.azure/azureProfile-go-customer-a.json, ~/.azure/msal_token_cache-go-customer-a.json
 az pim activate resource --role Contributor --scope "Acme Corp/Acme Production" \
-  --ticket Jira:TEC-1234 --justification "Investigating INC-9999" --duration 60 \
+  --ticket Jira:PROJ-1234 --justification "Investigating INC-9999" --duration 60 \
   --set-subscription
 az aks bastion -n acme-cluster -g acme-rg --bastion /subscriptions/.../bastionHosts/acme-bastion
 
@@ -256,20 +256,20 @@ Rename the cluster in the kubeconfig that `az aks get-credentials` or `az aks ba
 
 ```bash
 # Literal rename (get-credentials only)
-az aks get-credentials -n appcluster-prod-usw2-k8s-20251209 -g my-rg \
+az aks get-credentials -n appcluster-prod-example-k8s -g my-rg \
   --context acme-prod
 
 # Regex rename: $1, $2 capture groups supported
-az aks get-credentials -n appcluster-prod-usw2-k8s-20251209 -g my-rg \
+az aks get-credentials -n appcluster-prod-example-k8s -g my-rg \
   --context-regex '^appcluster-(.+)$' --context-replacement 'acme-$1'
-# context becomes acme-prod-usw2-k8s-20251209
+# context becomes acme-prod-example-k8s
 
 # Print the renamed kubeconfig to stdout
-az aks get-credentials -n appcluster-prod-usw2-k8s-20251209 -g my-rg -f - \
+az aks get-credentials -n appcluster-prod-example-k8s -g my-rg -f - \
   --context-regex '^appcluster' --context-replacement 'acme'
 
 # Bastion
-az aks bastion -n appcluster-prod-usw2-k8s-20251209 -g my-rg \
+az aks bastion -n appcluster-prod-example-k8s -g my-rg \
   --bastion /subscriptions/.../bastionHosts/my-bastion \
   --context-regex '^appcluster' --context-replacement 'acme'
 ```
@@ -311,7 +311,7 @@ az aks bastion -n my-cluster -g my-rg --bastion <bastion-id> \
   --kubeconfig ./bastion.kubeconfig --port 50443
 
 # Rename the context (same flags as `az aks get-credentials`)
-az aks bastion -n appcluster-prod-usw2-k8s-20251209 -g my-rg --bastion <bastion-id> \
+az aks bastion -n appcluster-prod-example-k8s -g my-rg --bastion <bastion-id> \
   --context-regex '^appcluster' --context-replacement 'acme'
 
 # Local testing with a different `az` earlier on PATH
@@ -386,7 +386,7 @@ az pim list --output json
 az pim activate resource \
   --role Contributor \
   --scope "Acme Production" \
-  --ticket Jira:TEC-1234 \
+  --ticket Jira:PROJ-1234 \
   --justification "Investigating incident INC-9999" \
   --duration 60 \
   --set-subscription

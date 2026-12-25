@@ -209,7 +209,7 @@ az aks bastion --name my-cluster --resource-group my-rg \
 #### Renaming kubeconfig identifiers
 
 ```bash
-az aks get-credentials -n appcluster-prod-usw2-k8s-20251209 -g my-rg \
+az aks get-credentials -n appcluster-prod-example-k8s -g my-rg \
   --context-regex '^appcluster-(.+)$' --context-replacement 'acme-$1'
 ```
 
@@ -225,7 +225,7 @@ az pim list
 
 # Activate a resource role
 az pim activate resource --role Contributor --scope "Acme Corp/Acme Production" \
-  --ticket Jira:TEC-1234 --justification "Investigating INC-9999" --duration 60
+  --ticket Jira:PROJ-1234 --justification "Investigating INC-9999" --duration 60
 ```
 
 Entra group PIM is not supported: Microsoft retired the API it used. See [`docs/pim.md`](docs/pim.md).

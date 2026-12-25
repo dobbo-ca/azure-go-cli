@@ -8,12 +8,12 @@ func TestParseTicket(t *testing.T) {
 		wantSystem string
 		wantNumber string
 	}{
-		{"Jira:TEC-1234", "Jira", "TEC-1234"},
+		{"Jira:PROJ-1234", "Jira", "PROJ-1234"},
 		{"ServiceNow:INC0001", "ServiceNow", "INC0001"},
-		{"TEC-1234", "", "TEC-1234"},
+		{"PROJ-1234", "", "PROJ-1234"},
 		{"", "", ""},
 		{":INC-1", "", "INC-1"},
-		{"Jira:TEC:1234", "Jira", "TEC:1234"}, // only first colon splits
+		{"Jira:PROJ:1234", "Jira", "PROJ:1234"}, // only first colon splits
 	}
 	for _, c := range cases {
 		gotSys, gotNum := ParseTicket(c.in)
