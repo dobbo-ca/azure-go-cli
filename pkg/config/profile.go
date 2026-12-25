@@ -45,6 +45,13 @@ type Subscription struct {
 type User struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// AssignedIdentityInfo is set for managed identity logins: "MSI", or
+	// "MSIClient-<id>", "MSIObject-<id>", "MSIResource-<id>" (Python's
+	// assignedIdentityInfo).
+	AssignedIdentityInfo string `json:"assignedIdentityInfo,omitempty"`
+	// UseCertSNIssuerAuth is set for a service principal that signed in with
+	// --use-cert-sn-issuer.
+	UseCertSNIssuerAuth bool `json:"useCertSNIssuerAuth,omitempty"`
 }
 
 // Dir returns the config directory: $AZURE_CONFIG_DIR if set, else ~/.azure,
@@ -65,6 +72,13 @@ func Dir() (string, error) {
 // msal_token_cache.*, which live in the same directory.
 func goFile(base, ext string) (string, error) {
 	return sessionFile(base+"-go", ext)
+}
+
+// SecretFile returns <Dir>/<base>-go[-<AZ_SESSION>] with the token cache's
+// extension: .bin on Windows, where ReadMSALCache and WriteMSALCache encrypt
+// it with DPAPI, else .json. Python keeps its secret files the same way.
+func SecretFile(base string) (string, error) {
+	return goFile(base, msalCacheExt)
 }
 
 // sessionFile returns <Dir>/<base>[-<session>]<ext>, where session is

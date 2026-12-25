@@ -34,7 +34,7 @@ func TestLoginLogoutLeavePythonFiles(t *testing.T) {
 	if err := Login(ctx, LoginOptions{UseAzureCLI: true, BrokerMode: BrokerNever}); err == nil {
 		t.Fatal("login with no az on PATH succeeded")
 	}
-	if err := Logout(); err != nil {
+	if err := Logout(""); err != nil {
 		t.Fatal(err)
 	}
 

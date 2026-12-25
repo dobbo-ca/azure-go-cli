@@ -111,6 +111,15 @@ func Set(subscriptionID string) error {
 	return nil
 }
 
+// Clear removes the profile and every stored service principal secret, as
+// Python's logout_all does.
 func Clear() error {
+	store, err := azure.DefaultServicePrincipalStore()
+	if err != nil {
+		return err
+	}
+	if err := store.Clear(); err != nil {
+		return fmt.Errorf("failed to remove service principal secrets: %w", err)
+	}
 	return config.Delete()
 }

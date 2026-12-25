@@ -54,6 +54,12 @@ func GetAADSSHCertificate(ctx context.Context, cred azcore.TokenCredential, keyP
 func RequestAADSSHCertificate(ctx context.Context, cred azcore.TokenCredential, scope string, certReq *sshkeys.CertificateRequest, cloudName string) (string, error) {
 	logger.Debug("Certificate request key_id: %s", certReq.KeyID)
 
+	// Service principal and managed identity logins have no user in the
+	// MSAL cache: the service principal asks for the certificate itself.
+	if cert, ok, err := azure.IdentitySSHCertificate(ctx, scope, certReq.ReqCnf, certReq.KeyID); ok {
+		return cert, err
+	}
+
 	// Broker logins keep no refresh token in the MSAL cache file.
 	if b, ok := cred.(*azure.BrokerCredential); ok {
 		return b.SSHCertificate(ctx, scope, certReq.ReqCnf, certReq.KeyID)
