@@ -1,0 +1,53 @@
+# PR CI starts from a "/ci" comment and reports the "ci" status on the PR head.
+# Docs-only changes build nothing. The comment runs this file from the default branch.
+name: pr
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  gate:
+    uses: dobbo-ca/.github/.github/workflows/ci-gate.yml@a05e89a2ba6dda24138ce3af9692f7dc206a7e3c
+    permissions: { contents: read, pull-requests: read, statuses: write }
+    with:
+      filters: '{"msi": "^(packaging/windows/|\\.github/workflows/msi-smoke\\.yml$|Makefile$)"}'
+
+  test:
+    needs: gate
+    if: needs.gate.outputs.code == 'true'
+    concurrency:
+      group: ci-test-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    permissions: { contents: read }
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.gate.outputs.sha }}
+
+  msi:
+    needs: gate
+    if: needs.gate.outputs.code == 'true' && fromJSON(needs.gate.outputs.hit).msi == 'true'
+    concurrency:
+      group: ci-msi-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    permissions: { contents: read }
+    uses: ./.github/workflows/msi-smoke.yml
+    with:
+      ref: ${{ needs.gate.outputs.sha }}
+
+  semgrep:
+    needs: gate
+    if: needs.gate.outputs.sha != ''
+    permissions: { contents: read }
+    uses: dobbo-ca/.github/.github/workflows/semgrep.yml@a05e89a2ba6dda24138ce3af9692f7dc206a7e3c
+    with:
+      ref: ${{ needs.gate.outputs.sha }}
+      base: ${{ needs.gate.outputs.base }}
+
+  report:
+    needs: [gate, test, msi, semgrep]
+    if: ${{ !cancelled() && needs.gate.outputs.sha != '' }}
+    permissions: { statuses: write }
+    uses: dobbo-ca/.github/.github/workflows/ci-report.yml@a05e89a2ba6dda24138ce3af9692f7dc206a7e3c
+    with:
+      sha: ${{ needs.gate.outputs.sha }}
+      results: ${{ toJSON(needs) }}
